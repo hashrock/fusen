@@ -1,7 +1,7 @@
 import Foundation
 import FusenCore
 
-let fusenVersion = "0.5.0"
+let fusenVersion = "0.6.0"
 let store = BoardStore()
 
 func fail(_ message: String) -> Never {
@@ -21,6 +21,7 @@ struct Parsed {
         "text": "text", "color": "color", "label": "label", "link": "link",
         "pin": "pinned", "top": "always_on_top", "done": "done",
         "at": "at", "size": "size", "sides": "sides", "card": "card",
+        "project": "project", "slug": "slug",
     ]
 
     init(_ args: ArraySlice<String>) {
@@ -122,6 +123,10 @@ case "rm":
     run("remove", p, ["refs": p.positional])
 case "connect":
     run("connect", p, ["from": p.arg(0, "始点"), "to": p.arg(1, "終点")])
+case "new":
+    // fusen new work-note|space <ref>
+    let what = p.arg(0, "work-note か space")
+    run("new", p, ["what": what, "ref": p.arg(1, "対象の ID か名前")])
 case "layout":
     run("layout", p, p.positional.first.map { ["ref": $0] } ?? [:])
 case let other?:

@@ -38,6 +38,7 @@ extension BlockLink.Kind {
         case .folder: return "folder"
         case .herdr: return "terminal"
         case .url: return "link"
+        case .project: return "shippingbox"
         }
     }
 }
@@ -60,14 +61,30 @@ enum LinkActions {
             }
         case .url:
             if let url = URL(string: link.target) { NSWorkspace.shared.open(url) }
-        case .folder:
+        case .folder, .project:
             let path = (link.target as NSString).expandingTildeInPath
             NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true))
         case .herdr:
-            // TODO: herdr 側の開き方が決まったら差し替える。今は attach コマンドをコピーするだけ。
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString("hc attach \(link.target)", forType: .string)
+            // herdr のウィンドウでそのターミナルを出す。herdr がなければ attach コマンドをコピーする
+            if !Herdr.focus(terminal: link.target) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("hc attach \(link.target)", forType: .string)
+            }
         }
+    }
+
+    /// プロジェクト（リポジトリなど）のフォルダを選ぶ
+    static func pickProject() -> String? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "紐付け"
+        panel.message = "このノートで作業するプロジェクトのフォルダ（リポジトリなど）"
+        let code = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("code")
+        if FileManager.default.fileExists(atPath: code.path) { panel.directoryURL = code }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return url.path
     }
 
     static func pickFolder() -> String? {

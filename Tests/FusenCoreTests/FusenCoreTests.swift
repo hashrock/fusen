@@ -295,3 +295,62 @@ import Testing
     #expect(t0 == nil)
     #expect(throws: ToolError.self) { try Outline.apply(try Outline.parse("- card: /nonexistent/dir"), to: &board) }
 }
+
+@Test func noteMarkdown() throws {
+    let tasks = [TaskItem(id: "t1", text: "認証"), TaskItem(id: "t2", text: "レート制限", done: true)]
+    let md = NoteMarkdown.compose(text: "API\nメモ", tasks: tasks)
+    #expect(md == "API\nメモ\n- [ ] 認証\n- [x] レート制限")
+    let (text, back) = NoteMarkdown.parse(md, existing: tasks)
+    #expect(text == "API\nメモ")
+    #expect(back == tasks)
+
+    // 文を直しても位置で ID を引き継ぐ。並べ替えは文で引き継ぐ。空のタスクは捨てる
+    let edited = NoteMarkdown.parse("API\n- [x] レート制限\n- [ ] 認証する\n- [ ] \n[ ] 新しい\n* [X] 星", existing: tasks)
+    #expect(edited.tasks.map(\.id).prefix(2) == ["t2", "t1"])
+    #expect(edited.tasks.map(\.text) == ["レート制限", "認証する", "新しい", "星"])
+    #expect(edited.tasks.map(\.done) == [true, false, false, true])
+    // タスクに見えない文は本文のまま
+    #expect(NoteMarkdown.parse("[x]y\n- [a] b\n-[ ] c").tasks.isEmpty)
+
+    var board = Board(id: "t", name: "t", blocks: [Block(id: "a", text: "A")])
+    let h = board.blocks[0].height
+    let changed = board.setNoteMarkdown("A\n- [ ] x\n- [ ] y", of: "a")
+    #expect(changed)
+    #expect(board.blocks[0].height == h + 2 * Board.taskRowHeight)
+    let again = board.setNoteMarkdown("A\n- [ ] x\n- [ ] y", of: "a")
+    #expect(!again)
+}
+
+@Test func projectAndWorkNote() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("wn-\(makeID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    var board = Board(id: "t", name: "t", blocks: [Block(id: "a", text: "Fix login 画面\n詳しく")])
+    board.setProject("/tmp/../tmp/repo", of: "a")
+    board.setProject("/tmp/repo", of: "a")
+    #expect(board.blocks[0].links.filter { $0.kind == .project }.count == 1)
+    #expect(board.blocks[0].project == "/tmp/repo")
+
+    // アウトラインで往復する
+    let rendered = Outline.render(board)
+    #expect(rendered.contains("link: project:/tmp/repo"))
+    let before = board
+    try Outline.apply(try Outline.parse(rendered), to: &board)
+    #expect(board == before)
+
+    #expect(WorkNotes.slug(from: "Fix login 画面", fallback: "x") == "fix-login")
+    #expect(WorkNotes.slug(from: "ログイン", fallback: "note-a") == "note-a")
+    let folder = try board.createWorkNote(for: "a", root: root)
+    #expect(folder.hasSuffix("-fix-login"))
+    let note = try #require(WorkNotes.readNote(folder: folder))
+    #expect(note.title == "Fix login 画面")
+    #expect(note.body == "詳しく")
+    #expect(note.links == ["/tmp/repo"])
+    #expect(board.blocks[0].links.contains { $0.kind == .folder && $0.target == folder })
+    var copy = board
+    #expect(throws: ToolError.self) { try copy.createWorkNote(for: "a", root: root) }
+
+    board.setProject(nil, of: "a")
+    #expect(board.blocks[0].project == nil)
+    copy = board
+    #expect(throws: ToolError.self) { try copy.createSpace(for: "a") }
+}

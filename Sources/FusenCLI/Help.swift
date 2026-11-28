@@ -8,9 +8,12 @@ Usage:
   fusen add <text> [--in p] [--group] [--color c] [--pin] [--at x,y] [--size w,h]
   fusen add --card <work-notes のフォルダ> [--in g]   task.json 1 つをカードとして置く
   fusen set <ref>... [--text t] [--in g|/] [--color c] [--pin [false]] [--top [false]]
-                     [--done [false]] [--label l] [--link 先] [--at x,y] [--size w,h]
+                     [--done [false]] [--label l] [--link 先] [--project フォルダ|false]
+                     [--at x,y] [--size w,h]
   fusen rm <ref>... [--deep]       ブロック・タスク・矢印・リンクを消す
   fusen connect <from> <to> [--label l] [--sides right,left]
+  fusen new work-note <ref> [--slug s]   ノートから work-notes の件を作ってリンクする
+  fusen new space <ref>            紐付けたプロジェクトのフォルダで herdr の space を作る
   fusen layout [<group>]           自動レイアウト（省略で図全体）
   fusen --skill                    Agent Skill: エージェント向けの使い方
 
@@ -75,6 +78,7 @@ fusen set <ref> --done                         # タスクを完了（--done fal
 fusen set <ref> --text "新しい名前" --color green
 fusen set <ref> <ref> --in フロント            # 別のグループへ移す（トップレベルへは --in /）
 fusen set <ref> --link ~/work-notes/<dir>      # リンクを追加
+fusen set <ref> --project ~/code/app           # 作業するプロジェクト（リポジトリ）を紐付け（外すのは false）
 fusen connect Web API --label "呼ぶ"           # 矢印（同じ向きがあればラベル更新）
 fusen rm <ref>...                              # 何でも消せる。グループは中身を残す（--deep で中身ごと）
 fusen layout [<group>]
@@ -97,6 +101,17 @@ fusen からは変えない。`show` ではカードが `- card: <フォルダ> 
 の行で出る。アウトラインでも `- card: <フォルダ>` と書けば置ける（矢印は `→` を子に書く）。
 
 既存のノートに要約 1 行を出すだけなら `fusen set <ref> --link <フォルダ>`。
+
+## ノートから作業を始める
+
+```sh
+fusen new work-note <ref> [--slug fix-login]   # 1 行目を件名、残りを本文に work-notes の件を作り、ノートにリンク
+fusen set <ref> --project ~/code/app           # 作業するリポジトリを紐付ける（ノートに 1 つ）
+fusen new space <ref>                          # そのフォルダで herdr の space を作り、ターミナルをノートにリンク
+```
+
+`new space` は本人の herdr のウィンドウに space が出るので、頼まれたときだけ使う。
+アウトラインではプロジェクトは `- link: project:<フォルダ>` と書く。
 
 ## デスクトップの付箋（pin）
 

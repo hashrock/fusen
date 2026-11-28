@@ -544,6 +544,8 @@ public struct BlockLink: Codable, Equatable, Identifiable, Sendable {
         case herdr
         /// その他のURL
         case url
+        /// 作業するプロジェクトのフォルダ（リポジトリなど）。herdr の space はここで開く
+        case project
     }
 
     public var id: String
@@ -562,7 +564,7 @@ public struct BlockLink: Codable, Equatable, Identifiable, Sendable {
         if let title, !title.isEmpty { return title }
         switch kind {
         case .github: return GitHubRef(target)?.short ?? target
-        case .folder: return (target as NSString).lastPathComponent
+        case .folder, .project: return (target as NSString).lastPathComponent
         case .herdr: return target
         case .url: return URL(string: target)?.host ?? target
         }

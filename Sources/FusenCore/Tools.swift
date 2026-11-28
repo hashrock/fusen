@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// CLI の操作。8 つの動詞: ls（list_boards） show（read_board） apply（apply_outline） add set rm（remove） connect layout
+// CLI の操作。9 つの動詞: ls（list_boards） show（read_board） apply（apply_outline） add set rm（remove） connect new layout
 // 対象は ID（ブロック・タスク・矢印・リンク共通）か、ブロックの名前で指す。
 // 引数は文字列（CLI）でも NSNumber / Bool / 配列でも受け付ける。
 
@@ -182,6 +182,7 @@ public enum Tools {
             let at = try a.pair("at"), size = try a.pair("size")
             let pinned = try a.bool("pinned"), top = try a.bool("always_on_top"), done = try a.bool("done")
             let text = a.string("text"), label = a.string("label"), link = a.string("link"), into = a.string("in")
+            let project = a.string("project")
             return try store.update(a.board) { b -> String in
                 let target: String?? = try into.map { $0 == "/" || $0 == "root" ? nil : try b.resolveBlock($0) }
                 var moved: [String] = []
@@ -199,6 +200,11 @@ public enum Tools {
                         if let (w, h) = size, let j = b.index(of: id) { b.blocks[j].width = w; b.blocks[j].height = h }
                         if let link {
                             b.addLink(BlockLink(kind: .detect(link), target: BlockLink.Kind.normalize(link)), to: id)
+                        }
+                        if let project {
+                            if project == "true" { throw ToolError("--project にはフォルダを渡してください（外すときは --project false）") }
+                            // "" や false で外す
+                            b.setProject(project == "false" ? nil : project, of: id)
                         }
                         if let target {
                             if b.parentGroup(of: id)?.id != target {
@@ -265,6 +271,21 @@ public enum Tools {
                     throw ToolError("自分自身には矢印を引けません")
                 }
                 return "connected \(from) → \(to) (edge \(e.id))"
+            }
+
+        case "new":
+            // ノートから外の入れ物を作る: work-note（work-notes の件）/ space（herdr の space）
+            let what = try a.require("what")
+            return try store.update(a.board) { b -> String in
+                let id = try b.resolveBlock(try a.require("ref"))
+                switch what {
+                case "work-note", "worknote", "work-notes":
+                    return "created work-note \(try b.createWorkNote(for: id, slug: a.string("slug")))"
+                case "space":
+                    return "created herdr space (terminal \(try b.createSpace(for: id)))"
+                default:
+                    throw ToolError("new の後は work-note か space")
+                }
             }
 
         case "layout":

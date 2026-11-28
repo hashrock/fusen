@@ -19,8 +19,8 @@ final class BoardModel: Identifiable {
     private(set) var board: Board
     var selection: Set<String> = []
     var editingID: String?
-    /// 編集中のタスク
-    var editingTaskID: String?
+    /// 次に編集を始めるノートのどこにカーソルを置くか
+    var editCursor: EditCursor = .end
     var linkPrompt: LinkPrompt?
     /// 範囲選択中の矩形（ビュー座標）
     var marquee: CGRect?
@@ -34,7 +34,6 @@ final class BoardModel: Identifiable {
     /// クリックでの選択。⇧ / ⌘ を押していれば足したり外したりする
     func click(_ id: String) {
         if editingID != id { editingID = nil }
-        editingTaskID = nil
         if Self.additiveModifier {
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
         } else {
@@ -47,8 +46,7 @@ final class BoardModel: Identifiable {
         if marquee == nil {
             marqueeBase = Self.additiveModifier ? selection : []
             editingID = nil
-            editingTaskID = nil
-        }
+            }
         let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
         marquee = r
         var hits = Set<String>()
@@ -65,7 +63,6 @@ final class BoardModel: Identifiable {
 
     func selectAll() {
         editingID = nil
-        editingTaskID = nil
         selection = Set(board.blocks.map(\.id))
     }
 
@@ -228,7 +225,7 @@ final class BoardModel: Identifiable {
     }
 
     func deleteSelection() {
-        guard editingID == nil, editingTaskID == nil, !selection.isEmpty else { return }
+        guard editingID == nil, !selection.isEmpty else { return }
         delete(selection)
     }
 
@@ -424,49 +421,28 @@ final class BoardModel: Identifiable {
 
     // MARK: タスク
 
-    /// 空のタスクを足して ID を返す（編集状態は呼び出し側が持つ）
-    @discardableResult
-    func insertTask(to blockID: String, after taskID: String? = nil) -> String? {
-        var created: TaskItem?
-        mutate { created = $0.addTask("", to: blockID, after: taskID) }
-        return created?.id
+    /// ノートの編集を始める（本文とタスクを 1 枚で）
+    func beginEditing(_ blockID: String, at cursor: EditCursor = .end) {
+        selection = [blockID]
+        editCursor = cursor
+        editingID = blockID
     }
 
-    /// ボードでタスクを足して、そのまま編集を始める
-    func addTask(to blockID: String, after taskID: String? = nil) {
-        if let id = insertTask(to: blockID, after: taskID) {
-            selection = [blockID]
-            editingID = nil
-            editingTaskID = id
-        }
+    /// タスクを足す = 編集を始めて、末尾に新しい `- [ ] ` の行を置く
+    func addTask(to blockID: String) {
+        guard board.block(blockID)?.kind == .note else { return }
+        beginEditing(blockID, at: .newTask)
+    }
+
+    /// 編集した Markdown を本文とタスクに戻す
+    func setNoteMarkdown(_ markdown: String, of blockID: String) {
+        mutate { $0.setNoteMarkdown(markdown, of: blockID) }
     }
 
     func toggleTask(_ taskID: String, in blockID: String) {
         updateBlock(blockID) { b in
             if let j = b.tasks.firstIndex(where: { $0.id == taskID }) { b.tasks[j].done.toggle() }
         }
-    }
-
-    /// 編集の確定。空なら消す。addNext なら次のタスクを足して、その ID を返す。
-    @discardableResult
-    func commitTask(_ taskID: String, in blockID: String, text: String, addNext: Bool) -> String? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty {
-            mutate { $0.removeTask(taskID, from: blockID) }
-            return nil
-        }
-        updateBlock(blockID) { b in
-            if let j = b.tasks.firstIndex(where: { $0.id == taskID }) { b.tasks[j].text = t }
-        }
-        return addNext ? insertTask(to: blockID, after: taskID) : nil
-    }
-
-    /// タスクを消して、一つ上のタスクの ID を返す（空のタスクで Backspace したとき）
-    func removeTaskReturningPrevious(_ taskID: String, in blockID: String) -> String? {
-        let tasks = board.block(blockID)?.tasks ?? []
-        let previous = tasks.firstIndex { $0.id == taskID }.flatMap { $0 > 0 ? tasks[$0 - 1].id : nil }
-        mutate { $0.removeTask(taskID, from: blockID) }
-        return previous
     }
 
     func removeTask(_ taskID: String, from blockID: String) {
@@ -495,6 +471,34 @@ final class BoardModel: Identifiable {
 
     func removeLink(blockID: String, linkID: String) {
         mutate { $0.removeLink(linkID, from: blockID) }
+    }
+
+    // MARK: work-notes・プロジェクト・herdr
+
+    /// 失敗したら警告を出す操作
+    func attempt(_ body: (inout Board) throws -> Void) {
+        var next = board
+        do {
+            try body(&next)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            alert.runModal()
+            return
+        }
+        mutate { $0 = next }
+    }
+
+    func createWorkNote(for blockID: String) {
+        attempt { _ = try $0.createWorkNote(for: blockID) }
+    }
+
+    func setProject(_ path: String?, of blockID: String) {
+        mutate { $0.setProject(path, of: blockID) }
+    }
+
+    func createSpace(for blockID: String) {
+        attempt { _ = try $0.createSpace(for: blockID) }
     }
 
     // MARK: - 保存・監視
@@ -551,4 +555,13 @@ final class DirectoryWatcher {
     }
 
     deinit { source.cancel() }
+}
+
+/// ノートの編集を始めるときのカーソル位置
+enum EditCursor: Equatable {
+    case end
+    /// そのタスクの行の末尾
+    case task(String)
+    /// 末尾に新しいタスクの行を足してそこへ
+    case newTask
 }

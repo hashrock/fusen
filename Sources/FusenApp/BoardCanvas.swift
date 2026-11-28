@@ -35,7 +35,6 @@ struct BoardCanvas: View {
                     .simultaneousGesture(TapGesture().onEnded {
                         if !BoardModel.additiveModifier { model.selection = [] }
                         model.editingID = nil
-                        model.editingTaskID = nil
                         focused = true
                     })
 

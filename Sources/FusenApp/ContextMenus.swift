@@ -19,6 +19,7 @@ enum ContextMenus {
             menu.add("フォルダを開く") { WorkNoteCardActions.open(block.source, contextFirst: false) }
             menu.add(block.pinned ? "デスクトップから外す" : "デスクトップにピン留め") { model.togglePin(id) }
         } else {
+            menu.add("編集") { model.beginEditing(id) }
             menu.add("タスクを追加") { model.addTask(to: id) }
             menu.add(block.pinned ? "デスクトップから外す" : "デスクトップにピン留め") { model.togglePin(id) }
         }
@@ -41,6 +42,21 @@ enum ContextMenus {
             }
             sub.add("herdr ターミナル…") { model.linkPrompt = .init(blockID: id, kind: .herdr) }
             sub.add("URL…") { model.linkPrompt = .init(blockID: id, kind: .url) }
+        }
+        if !block.isGroup && !block.isCard {
+            menu.addItem(.separator())
+            menu.add("work-note を作成") { model.createWorkNote(for: id) }
+            if let project = block.project {
+                menu.add("herdr の space を作成（\((project as NSString).lastPathComponent)）") { model.createSpace(for: id) }
+                menu.add("プロジェクトのフォルダを変更…") {
+                    if let path = LinkActions.pickProject() { model.setProject(path, of: id) }
+                }
+                menu.add("プロジェクトの紐付けを外す") { model.setProject(nil, of: id) }
+            } else {
+                menu.add("プロジェクトのフォルダを紐付け…") {
+                    if let path = LinkActions.pickProject() { model.setProject(path, of: id) }
+                }
+            }
         }
         let githubRefs = block.links.filter { $0.kind == .github }.compactMap { GitHubRef($0.target) }
         if !githubRefs.isEmpty {

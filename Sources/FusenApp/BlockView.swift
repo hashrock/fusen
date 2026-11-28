@@ -58,10 +58,13 @@ struct BlockView: View {
                 onSelect()
             })
             .onChange(of: isEditing) { was, now in
-                // 編集終了時（Enter・Esc・他所をクリック・別ブロックを編集）にテキストを確定
-                if was && !now && draft != block.text {
-                    let text = draft
-                    model.updateBlock(block.id) { $0.text = text }
+                // 編集終了時（Esc・⌘Enter・他所をクリック・別ブロックを編集）に確定
+                guard was && !now else { return }
+                let text = draft
+                if block.isGroup {
+                    if text != block.text { model.updateBlock(block.id) { $0.text = text } }
+                } else {
+                    model.setNoteMarkdown(text, of: block.id)
                 }
             }
             // position は最後に。先に付けるとジェスチャーがキャンバス全体に広がる。
@@ -121,21 +124,58 @@ struct BlockView: View {
 
     private var plainNoteContent: some View {
         VStack(alignment: .leading, spacing: 6 * z) {
-            titleField(placeholder: "ダブルクリックで編集")
-            if !block.tasks.isEmpty {
-                VStack(alignment: .leading, spacing: 2 * z) {
-                    ForEach(block.tasks) { task in
-                        TaskRow(model: model, blockID: block.id, task: task, scale: z,
-                                editingID: Binding(get: { model.editingTaskID }, set: { model.editingTaskID = $0 }))
+            if isEditing {
+                // 本文とタスクを 1 枚で書く（`- [ ] 文` がタスク）
+                NoteEditor(text: $draft, fontSize: 13 * z, initialCursor: initialCursor,
+                           focusOnAppear: true, onDone: endEditing)
+                    .onAppear {
+                        startDraft()
+                        model.editCursor = .end
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                Text(block.text.isEmpty && block.tasks.isEmpty ? "ダブルクリックで編集" : block.text)
+                    .foregroundStyle(block.text.isEmpty ? Color.secondary.opacity(0.6) : Color.black.opacity(0.85))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(block.text.isEmpty && !block.tasks.isEmpty ? 0 : 1)
+                    .frame(height: block.text.isEmpty && !block.tasks.isEmpty ? 0 : nil)
+                if !block.tasks.isEmpty {
+                    VStack(alignment: .leading, spacing: 2 * z) {
+                        ForEach(block.tasks) { task in
+                            TaskRow(model: model, blockID: block.id, task: task, scale: z) {
+                                model.beginEditing(block.id, at: .task(task.id))
+                            }
+                        }
                     }
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
             WorkNoteSummaries(links: block.links, scale: z)
             LinkChips(links: block.links, scale: z)
         }
         .font(.system(size: 13 * z))
         .padding(10 * z)
+    }
+
+    /// 編集を始めたときの Markdown とカーソル位置（UTF-16）
+    private var initialCursor: Int? {
+        switch model.editCursor {
+        case .end, .newTask: return nil
+        case .task(let id):
+            guard let i = block.tasks.firstIndex(where: { $0.id == id }) else { return nil }
+            let md = NoteMarkdown.compose(text: block.text, tasks: Array(block.tasks[...i]))
+            return (md as NSString).length
+        }
+    }
+
+    private func startDraft() {
+        if block.isGroup {
+            draft = block.text
+            return
+        }
+        var md = NoteMarkdown.compose(text: block.text, tasks: block.tasks)
+        if model.editCursor == .newTask { md += (md.isEmpty ? "" : "\n") + "- [ ] " }
+        draft = md
     }
 
     @ViewBuilder private func titleField(placeholder: String) -> some View {
@@ -177,8 +217,7 @@ struct BlockView: View {
             }
             return
         }
-        model.selection = [block.id]
-        model.editingID = block.id
+        model.beginEditing(block.id)
     }
 
     private var moveGesture: some Gesture {
@@ -243,13 +282,10 @@ struct TaskRow: View {
     let blockID: String
     let task: TaskItem
     var scale: CGFloat = 1
-    /// 編集中のタスク。ボードと付箋でそれぞれ持つ（同じタスクを両方で編集し合わないように）
-    @Binding var editingID: String?
-
-    @State private var draft = ""
-    @FocusState private var focused: Bool
-
-    private var isEditing: Bool { editingID == task.id }
+    /// 文をクリックして編集を始める回数（ボードはダブルクリック、付箋はクリック）
+    var editTapCount = 2
+    /// 文をクリックしたとき（ノートの編集をそのタスクの行から始める）
+    var onEdit: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 5 * scale) {
@@ -262,45 +298,16 @@ struct TaskRow: View {
             .buttonStyle(.plain)
             .help(task.done ? "未完了に戻す" : "完了にする")
 
-            if isEditing {
-                TextField("タスク", text: $draft)
-                    .textFieldStyle(.plain)
-                    .focused($focused)
-                    // Enter で確定して次のタスクへ、Esc で確定して終了
-                    .onSubmit { commit(addNext: true) }
-                    .onExitCommand { commit(addNext: false) }
-                    // 空のときの Backspace でタスクを消し、上のタスクへ
-                    // （入力欄が Backspace を先に処理するので onKeyPress では届かない。キーを先回りして見る）
-                    .background(EmptyBackspaceCatcher(isEmpty: draft.isEmpty) {
-                        editingID = model.removeTaskReturningPrevious(task.id, in: blockID)
-                    })
-                    .onAppear {
-                        draft = task.text
-                        focused = true
-                    }
-                    .background(CursorToEnd())
-                    .onChange(of: focused) { _, f in
-                        if !f && editingID == task.id { commit(addNext: false) }
-                    }
-            } else {
-                Text(task.text.isEmpty ? " " : task.text)
-                    .strikethrough(task.done)
-                    .foregroundStyle(Color.black.opacity(task.done ? 0.4 : 0.85))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { editingID = task.id }
-            }
+            Text(task.text.isEmpty ? " " : task.text)
+                .strikethrough(task.done)
+                .foregroundStyle(Color.black.opacity(task.done ? 0.4 : 0.85))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(count: editTapCount, perform: onEdit)
         }
         .font(.system(size: 12 * scale))
         .frame(height: 18 * scale)
-    }
-
-    private func commit(addNext: Bool) {
-        if editingID == task.id { editingID = nil }
-        if let next = model.commitTask(task.id, in: blockID, text: draft, addNext: addNext) {
-            editingID = next
-        }
     }
 }
 
@@ -367,7 +374,7 @@ struct LinkChip: View {
     private var helpText: String {
         switch link.kind {
         case .herdr:
-            return "クリックで `hc attach \(link.target)` をコピー"
+            return "クリックで herdr に表示（herdr がなければ `hc attach \(link.target)` をコピー）"
         case .github:
             switch entry {
             case .loaded(let s, _)?: return "\(s.isPull ? "PR" : "Issue") \(s.label): \(s.title)\n\(link.target)"
@@ -383,67 +390,5 @@ struct LinkChip: View {
         default:
             return link.target
         }
-    }
-}
-
-/// フォーカスした入力欄は全選択になるので、カーソルを末尾に移す（続けて打てるように）。
-/// 入力欄と同じウィンドウの、編集中のテキスト（フィールドエディタ）に直接指示する。
-struct CursorToEnd: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { Probe() }
-    func updateNSView(_ v: NSView, context: Context) {}
-
-    final class Probe: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            // フォーカスが入るのを待ってから（2 回分の runloop）
-            DispatchQueue.main.async { [weak self] in
-                DispatchQueue.main.async {
-                    guard let tv = self?.window?.firstResponder as? NSTextView else { return }
-                    tv.setSelectedRange(NSRange(location: tv.string.utf16.count, length: 0))
-                }
-            }
-        }
-    }
-}
-
-/// 入力欄が空のときの Backspace を、入力欄より先に受け取る（同じウィンドウのキー入力だけ）
-struct EmptyBackspaceCatcher: NSViewRepresentable {
-    let isEmpty: Bool
-    let action: () -> Void
-
-    func makeNSView(context: Context) -> CatcherView {
-        let v = CatcherView()
-        v.isEmpty = isEmpty
-        v.action = action
-        return v
-    }
-
-    func updateNSView(_ v: CatcherView, context: Context) {
-        v.isEmpty = isEmpty
-        v.action = action
-    }
-
-    final class CatcherView: NSView {
-        var isEmpty = false
-        var action: () -> Void = {}
-        private var monitor: Any?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window, self.isEmpty, event.keyCode == 51,
-                      event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
-                else { return event }
-                MainActor.assumeIsolated { self.action() }
-                return nil
-            }
-        }
-
-        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
 }

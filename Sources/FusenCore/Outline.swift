@@ -118,7 +118,7 @@ public enum Outline {
             }
             for l in blk.links {
                 let title = l.title.map { " \"\($0)\"" } ?? ""
-                let target = l.kind == .herdr ? "herdr:" + l.target : l.target
+                let target = BlockLink.Kind.prefixed(l)
                 lines.append(inner + "- link: " + target + title + attrs([("id", l.id)]))
             }
             for child in b.children(of: blk.id) { render(child, depth: depth + 1) }
@@ -437,6 +437,7 @@ extension BlockLink.Kind {
     /// リンク先の書き方から種類を決める
     public static func detect(_ target: String) -> BlockLink.Kind {
         if target.hasPrefix("herdr:") { return .herdr }
+        if target.hasPrefix("project:") { return .project }
         if GitHubRef(target) != nil { return .github }
         if target.hasPrefix("http://") || target.hasPrefix("https://") { return .url }
         if target.hasPrefix("/") || target.hasPrefix("~") || target.hasPrefix(".") { return .folder }
@@ -444,6 +445,17 @@ extension BlockLink.Kind {
     }
 
     public static func normalize(_ target: String) -> String {
-        target.hasPrefix("herdr:") ? String(target.dropFirst(6)) : target
+        if target.hasPrefix("herdr:") { return String(target.dropFirst(6)) }
+        if target.hasPrefix("project:") { return String(target.dropFirst(8)) }
+        return target
+    }
+
+    /// アウトラインに書く形（detect で同じ種類に戻る）
+    public static func prefixed(_ link: BlockLink) -> String {
+        switch link.kind {
+        case .herdr: return "herdr:" + link.target
+        case .project: return "project:" + link.target
+        default: return link.target
+        }
     }
 }

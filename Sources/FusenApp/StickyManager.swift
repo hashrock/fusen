@@ -149,8 +149,9 @@ struct StickyView: View {
     let showInBoard: () -> Void
 
     @State private var draft = ""
-    @State private var editingTask: String?
-    @FocusState private var focused: Bool
+    @State private var focused = false
+    @State private var editing = false
+    @State private var cursor: Int?
 
     var body: some View {
         if let block = model.board.block(blockID), block.isCard {
@@ -160,44 +161,79 @@ struct StickyView: View {
                 .environment(\.colorScheme, .light)
         } else if let block = model.board.block(blockID) {
             VStack(alignment: .leading, spacing: 8) {
-                // クリックしてそのまま書ける。打つたびにボードへ反映する
-                ZStack(alignment: .topLeading) {
-                    if draft.isEmpty && !focused {
-                        Text("メモ…").foregroundStyle(Color.black.opacity(0.3)).padding(.leading, 5)
-                    }
-                    TextEditor(text: $draft)
-                        .scrollContentBackground(.hidden)
-                        .scrollIndicators(.never)
-                        .focused($focused)
-                        .onChange(of: draft) { _, t in
-                            if t != block.text { model.updateBlock(blockID) { $0.text = t } }
+                if editing {
+                    // 本文とタスク（`- [ ] 文`）を 1 枚で書く。打つたびにボードへ反映する
+                    NoteEditor(text: $draft, fontSize: 14, initialCursor: cursor, focusOnAppear: true,
+                               endsOnWindowResign: true,
+                               onFocusChange: { f in
+                                   focused = f
+                                   if !f {
+                                       // 書き終えたら整えた形（空のタスクを除くなど）に戻して、チェックボックスの表示へ
+                                       draft = markdown(of: model.board.block(blockID))
+                                       editing = false
+                                   }
+                               },
+                               onDone: { NSApp.keyWindow?.makeFirstResponder(nil) })
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .onChange(of: draft) { _, md in
+                            if focused { model.setNoteMarkdown(md, of: blockID) }
                         }
-                        .onExitCommand { focused = false }
-                }
-                .frame(maxWidth: .infinity, minHeight: 22, maxHeight: block.tasks.isEmpty ? .infinity : nil, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: !block.tasks.isEmpty)
-                if !block.tasks.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(block.tasks) { task in
-                            TaskRow(model: model, blockID: blockID, task: task, editingID: $editingTask)
-                        }
-                    }
-                    Spacer(minLength: 0)
+                } else {
+                    rendered(block)
                 }
                 WorkNoteSummaries(links: block.links)
                 LinkChips(links: block.links)
             }
-            .font(.system(size: 14))
-            .foregroundStyle(Color.black.opacity(0.85))
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(block.color.fill.ignoresSafeArea())
             .environment(\.colorScheme, .light)
-            .onAppear { draft = block.text }
+            .onAppear { draft = markdown(of: block) }
             // CLI やボードで書き換わったら、入力中でなければ取り込む
-            .onChange(of: block.text) { _, t in if !focused && t != draft { draft = t } }
+            .onChange(of: markdown(of: block)) { _, md in if !focused && md != draft { draft = md } }
         }
+    }
+
+    /// 入力していないときの表示。クリックでそのまま書き始める（タスクの文ならその行から）
+    private func rendered(_ block: Block) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !block.text.isEmpty || block.tasks.isEmpty {
+                Text(block.text.isEmpty ? "メモ…  （- [ ] でタスク）" : block.text)
+                    .foregroundStyle(Color.black.opacity(block.text.isEmpty ? 0.3 : 0.85))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { startEditing(at: (block.text as NSString).length) }
+            }
+            ForEach(block.tasks) { task in
+                TaskRow(model: model, blockID: blockID, task: task, scale: 14.0 / 12.0, editTapCount: 1) {
+                    startEditing(at: cursor(after: task.id, in: block))
+                }
+            }
+            // 余白のクリックは末尾から
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { startEditing(at: nil) }
+        }
+        .font(.system(size: 14))
+    }
+
+    private func startEditing(at position: Int?) {
+        draft = markdown(of: model.board.block(blockID))
+        cursor = position
+        editing = true
+    }
+
+    /// そのタスクの行の末尾の位置（UTF-16）
+    private func cursor(after taskID: String, in block: Block) -> Int? {
+        guard let i = block.tasks.firstIndex(where: { $0.id == taskID }) else { return nil }
+        return (NoteMarkdown.compose(text: block.text, tasks: Array(block.tasks[...i])) as NSString).length
+    }
+
+    private func markdown(of block: Block?) -> String {
+        guard let block else { return "" }
+        return NoteMarkdown.compose(text: block.text, tasks: block.tasks)
     }
 }
 
