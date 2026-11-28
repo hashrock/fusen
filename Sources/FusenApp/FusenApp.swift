@@ -37,8 +37,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// メインウィンドウを閉じても付箋は残す
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// 未保存のドキュメントがあれば保存するか聞く
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        workspace.confirmTermination() ? .terminateNow : .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        workspace.saveAll()
+        workspace.flushAutosaves()
     }
 
     /// Dock アイコンへのドロップ / 「このアプリで開く」
@@ -93,10 +98,20 @@ struct BoardCommands: Commands {
             Button("タブを閉じる") { workspace.closeCurrent() }
                 .keyboardShortcut("w")
                 .disabled(model == nil)
+            Divider()
+            Button("保存") { if let model { workspace.save(model) } }
+                .keyboardShortcut("s")
+                .disabled(model == nil || model?.autosaves == true)
+            Button("別名で保存…") { if let model { workspace.saveAs(model) } }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(model == nil || model?.autosaves == true)
+            Button("保存した状態に戻す") { model?.revertToSaved() }
+                .disabled(model?.isDirty != true || model?.isUntitled == true)
+            Divider()
             Button("Finder で表示") {
                 if let url = model?.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
-            .disabled(model == nil)
+            .disabled(model?.url == nil)
         }
         CommandGroup(after: .toolbar) {
             Button("拡大") { model?.zoomBy(1.25) }

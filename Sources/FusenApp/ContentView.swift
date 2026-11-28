@@ -25,7 +25,7 @@ struct ContentView: View {
                 EmptyState(workspace: workspace)
             }
         }
-        .navigationTitle(workspace.current?.board.name ?? "Fusen")
+        .navigationTitle(workspace.current.map { $0.isDirty ? "\($0.board.name) — 編集済み" : $0.board.name } ?? "Fusen")
         .onAppear { workspace.openMainWindow = { openWindow(id: "main") } }
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -90,6 +90,15 @@ struct DocumentView: View {
 
     var body: some View {
         BoardCanvas(model: model)
+            .alert(
+                "「\(model.board.name)」が外部で変更されました",
+                isPresented: $model.externalChangePending
+            ) {
+                Button("読み直す（自分の変更を捨てる）", role: .destructive) { model.revertToSaved() }
+                Button("自分の変更を残す", role: .cancel) {}
+            } message: {
+                Text("保存していない変更があります。残すと、次に保存したときにファイルを上書きします。")
+            }
             .alert(
                 promptTitle,
                 isPresented: Binding(
@@ -173,6 +182,10 @@ struct TabItem: View {
                 .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
                 .lineLimit(1)
                 .truncationMode(.middle)
+            if model.isDirty {
+                Circle().fill(Color.secondary).frame(width: 6, height: 6)
+                    .help("保存していない変更があります（⌘S で保存）")
+            }
         }
         .padding(.leading, 6)
         .padding(.trailing, 12)
@@ -184,13 +197,19 @@ struct TabItem: View {
         .contentShape(Rectangle())
         .onTapGesture { workspace.currentID = model.id }
         .onHover { hovering = $0 }
-        .help(model.url.path)
+        .help(model.url?.path ?? "未保存（⌘S で保存）")
         .contextMenu {
             Button("名前を変更…") { workspace.renaming = model }
-            Button("Finder で表示") { NSWorkspace.shared.activateFileViewerSelecting([model.url]) }
-            Button("パスをコピー") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(model.url.path, forType: .string)
+            if !model.autosaves {
+                Button("保存") { workspace.save(model) }
+                Button("別名で保存…") { workspace.saveAs(model) }
+            }
+            if let url = model.url {
+                Button("Finder で表示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                Button("パスをコピー") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.path, forType: .string)
+                }
             }
             Divider()
             Button("閉じる") { workspace.close(model.id) }

@@ -3,7 +3,9 @@ import Foundation
 import FusenCore
 import Observation
 
-/// 1つの図（JSON ファイル1つ）の状態。変更は少し遅らせて保存し、外部（CLI）からの書き込みは監視して取り込む。
+/// 1つの図（JSON ファイル1つ）の状態。外部（CLI）からの書き込みは監視して取り込む。
+/// default ボードは変更を少し遅らせて自動保存する。ほかは一般的なエディタと同じく ⌘S で保存し、
+/// 新規（無題）のうちはファイルを持たない。
 @MainActor
 @Observable
 final class BoardModel: Identifiable {
@@ -12,9 +14,16 @@ final class BoardModel: Identifiable {
         let kind: BlockLink.Kind
     }
 
-    /// ファイルの場所
-    nonisolated let url: URL
-    nonisolated var id: String { url.path }
+    /// ファイルの場所。新規（無題）のうちは nil
+    private(set) var url: URL?
+    /// タブ・付箋の識別用。別名で保存して場所が変わっても変えない
+    nonisolated let id: String = UUID().uuidString
+    /// 変更を自動保存するか（default ボード）。false なら ⌘S で保存する
+    let autosaves: Bool
+    /// 保存していない変更がある（自動保存しないドキュメントのみ）
+    private(set) var isDirty = false
+    /// 未保存の変更があるうちに、ファイルが外部で書き換わった
+    var externalChangePending = false
 
     private(set) var board: Board
     var selection: Set<String> = []
@@ -163,25 +172,44 @@ final class BoardModel: Identifiable {
     @ObservationIgnored private var watcher: DirectoryWatcher?
 
     /// ファイルを開く（なければ作る）。読めない JSON なら throw する。
-    init(url: URL, store: BoardStore = BoardStore()) throws {
-        self.url = url.standardizedFileURL
+    init(url: URL, store: BoardStore = BoardStore(), autosaves: Bool) throws {
+        let url = url.standardizedFileURL
+        self.url = url
         self.store = store
-        board = try store.loadOrCreate(at: self.url)
-        lastWritten = try? Data(contentsOf: self.url)
-        watcher = DirectoryWatcher(url: self.url.deletingLastPathComponent()) { [weak self] in
+        self.autosaves = autosaves
+        board = try store.loadOrCreate(at: url)
+        lastWritten = try? Data(contentsOf: url)
+        startWatching()
+    }
+
+    /// 新規（無題）。最初の保存で場所を決める
+    init(untitled name: String, store: BoardStore = BoardStore()) {
+        url = nil
+        self.store = store
+        autosaves = false
+        board = Board(id: "", name: name)
+    }
+
+    var isUntitled: Bool { url == nil }
+
+    private func startWatching() {
+        guard let url else { watcher = nil; return }
+        watcher = DirectoryWatcher(url: url.deletingLastPathComponent()) { [weak self] in
             self?.reloadIfChangedExternally()
         }
     }
 
     // MARK: - 変更
 
-    func mutate(_ body: (inout Board) -> Void) {
+    /// markDirty: false は、開くたびに作り直せる変更（カードの高さ合わせなど）。
+    /// 自動保存しないドキュメントでも「編集済み」にしない（次に保存したときに一緒に書く）
+    func mutate(markDirty: Bool = true, _ body: (inout Board) -> Void) {
         var next = board
         body(&next)
         guard next != board else { return }
         board = next
         onBoardChanged?(next)
-        scheduleSave()
+        if autosaves { scheduleSave() } else if markDirty { isDirty = true }
     }
 
     func updateBlock(_ id: String, _ body: (inout Block) -> Void) {
@@ -388,7 +416,7 @@ final class BoardModel: Identifiable {
         let height = WorkNotes.cardHeight(note, width: b.width)
         let title = note.title.isEmpty ? b.text : note.title
         guard abs(b.height - height) > 1 || b.text != title else { return }
-        mutate { b in
+        mutate(markDirty: false) { b in
             guard let i = b.index(of: id) else { return }
             b.blocks[i].height = height
             b.blocks[i].text = title
@@ -508,29 +536,74 @@ final class BoardModel: Identifiable {
         pendingSave = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            self?.saveNow()
+            _ = try? self?.save()
         }
     }
 
-    func saveNow() {
+    /// 自動保存の待ちがあればすぐ書く（自動保存しないドキュメントでは何もしない）
+    func flushAutosave() {
+        guard autosaves, pendingSave != nil else { return }
+        try? save()
+    }
+
+    /// 今の場所に保存する。無題なら何もせず false（場所は Workspace が聞く）
+    @discardableResult
+    func save() throws -> Bool {
         pendingSave?.cancel()
         pendingSave = nil
+        guard let url else { return false }
         do {
             lastWritten = try store.save(board, to: url)
         } catch {
             NSLog("Fusen: save failed: \(error)")
+            throw error
         }
+        isDirty = false
+        externalChangePending = false
+        return true
+    }
+
+    /// 別の場所に保存して、以後はそのファイルを編集する
+    func save(to newURL: URL) throws {
+        let newURL = newURL.standardizedFileURL
+        var next = board
+        next.id = newURL.deletingPathExtension().lastPathComponent
+        lastWritten = try store.save(next, to: newURL)
+        board = next
+        url = newURL
+        isDirty = false
+        externalChangePending = false
+        startWatching()
+    }
+
+    /// ローカルの変更を捨てて、ファイルの内容に戻す
+    func revertToSaved() {
+        guard let url, let data = try? Data(contentsOf: url), var next = try? BoardStore.decode(data) else { return }
+        if next.id.isEmpty { next.id = url.deletingPathExtension().lastPathComponent }
+        lastWritten = data
+        isDirty = false
+        externalChangePending = false
+        replaceBoard(next)
     }
 
     private func reloadIfChangedExternally() {
-        // 未保存のローカル変更があるときはローカルを優先（直後に上書き保存される）
-        guard pendingSave == nil else { return }
+        // 自動保存待ちのローカル変更があるときはローカルを優先（直後に上書き保存される）
+        guard pendingSave == nil, let url else { return }
         guard let data = try? Data(contentsOf: url),
               data != lastWritten,
               var next = try? BoardStore.decode(data)
         else { return }
         if next.id.isEmpty { next.id = board.id }
         lastWritten = data
+        // 未保存の変更があれば上書きせず、どちらを残すか聞く
+        if isDirty {
+            if next != board { externalChangePending = true }
+            return
+        }
+        replaceBoard(next)
+    }
+
+    private func replaceBoard(_ next: Board) {
         guard next != board else { return }
         board = next
         selection = selection.filter { next.block($0) != nil }
