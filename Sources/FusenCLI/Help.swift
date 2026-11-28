@@ -11,7 +11,6 @@ Usage:
   fusen rm <ref>... [--deep]       ブロック・タスク・矢印・リンクを消す
   fusen connect <from> <to> [--label l] [--sides right,left]
   fusen layout [<group>]           自動レイアウト（省略で図全体）
-  fusen mcp                        MCP サーバー（stdio）
   fusen --skill                    Agent Skill: エージェント向けの使い方
 
 <ref> は ID（ブロック・タスク・矢印・リンク共通）か、ブロックの名前。
@@ -25,7 +24,7 @@ let skillText = #"""
 Fusen は macOS の付箋アプリ兼ブロック図エディタ。図は 1 つの JSON ファイルで、ノート（付箋）・
 グループ（ノートやグループを入れる枠）・タスク（ノートの中のチェックリスト）・矢印・リンクからなる。
 ノートを pin すると本人のデスクトップに付箋として表示される。
-CLI・MCP・アプリは同じファイルを読み書きし、起動中のアプリは変更をすぐ反映する。
+CLI とアプリは同じファイルを読み書きし、起動中のアプリは変更をすぐ反映する。
 
 全コマンドは `--board` で図を選ぶ: ID（`~/.fusen/boards/<id>.json`）か JSON ファイルのパス。省略時は
 `default`。本人が「今開いている図」と言ったら `fusen ls` でパスを確かめる。
@@ -97,8 +96,4 @@ pin した付箋は本人の画面に直接出る。頼まれたとき、また�
 （レビュー依頼、判断待ち、作業がブロックしている等）だけにし、片付いたら外す。
 `--top` はさらに強い割り込みなので、明示的に頼まれたときだけ使う。
 
-## MCP
-
-同じ操作は MCP でもできる（`claude mcp add fusen -- fusen mcp`）。
-ツール: list_boards read_board apply_outline add set remove connect layout
 """#

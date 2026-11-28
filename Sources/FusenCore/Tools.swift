@@ -1,10 +1,9 @@
 import CoreGraphics
 import Foundation
 
-// CLI と MCP で共有する操作。どちらも同じ 8 つの動詞を持つ:
-//   ls（list_boards） show（read_board） apply（apply_outline） add set rm（remove） connect layout
+// CLI の操作。8 つの動詞: ls（list_boards） show（read_board） apply（apply_outline） add set rm（remove） connect layout
 // 対象は ID（ブロック・タスク・矢印・リンク共通）か、ブロックの名前で指す。
-// 引数は JSON 由来（NSNumber / Bool / 配列）でも CLI 由来（文字列）でも受け付ける。
+// 引数は文字列（CLI）でも NSNumber / Bool / 配列でも受け付ける。
 
 public struct ToolError: Error, LocalizedError {
     public let message: String
@@ -84,76 +83,6 @@ public struct Args {
 }
 
 public enum Tools {
-    // MARK: 定義（MCP の tools/list）
-
-    public static var definitions: [[String: Any]] {
-        let board: [String: Any] = ["type": "string", "description": "図の指定: ボードID（~/.fusen/boards）か JSON ファイルの絶対パス。省略時 default"]
-        let color: [String: Any] = ["type": "string", "enum": BlockColor.allCases.map(\.rawValue)]
-        let refs: [String: Any] = ["type": "array", "items": ["type": "string"], "description": "対象の ID か名前（複数可）"]
-        let pair: [String: Any] = ["type": "array", "items": ["type": "number"], "minItems": 2, "maxItems": 2]
-        func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
-        func bool(_ d: String) -> [String: Any] { ["type": "boolean", "description": d] }
-
-        return [
-            tool("list_boards", "図の一覧と、アプリで開いているドキュメント（パス）を返す。", [:]),
-            tool("read_board", "図をアウトライン（apply_outline にそのまま渡せる Markdown）で返す。json なら座標まで含む生データ。", [
-                "board": board,
-                "format": ["type": "string", "enum": ["outline", "json"], "description": "既定 outline"],
-            ]),
-            tool("apply_outline", """
-                Markdown のアウトラインを図に反映する。図をまとめて作るときはこれを使う。
-                書式: 箇条書きの入れ子が所属（字下げ2スペース）。末尾 / か、子にノートを持つ項目はグループ。
-                `- [ ] 文` `- [x] 文` はタスク、`- → 名前 "ラベル"` は矢印（先は名前か #id）、`- link: URL/パス/owner/repo#1/herdr:名前` はリンク。
-                末尾 {id=… color=blue pin} は属性。id 付きは既存の要素を更新・移動し、id なしは新しく作る。書かれていない要素は消さない。
-                座標は新しく入った要素だけ自動で決まる。
-                """, [
-                "board": board,
-                "outline": str("Markdown アウトライン"),
-                "into": str("このグループ（ID か名前）の中に入れる"),
-            ], required: ["outline"]),
-            tool("add", "要素を1つ追加して ID を返す。in がグループならその中、ノートならタスクとして追加。座標は省略すると自動。", [
-                "board": board,
-                "text": str("本文・タイトル・タスク"),
-                "in": str("親（グループかノート）の ID か名前"),
-                "group": bool("グループとして作る"),
-                "color": color,
-                "pinned": bool("デスクトップに付箋として表示"),
-                "at": pair, "size": pair,
-            ], required: ["text"]),
-            tool("set", "要素を変更する。ブロック: text color pinned always_on_top in at size link。タスク: text done。矢印: label。", [
-                "board": board,
-                "refs": refs,
-                "text": str("本文・タイトル"),
-                "in": str("移動先のグループ（ID か名前）。トップレベルへは \"/\""),
-                "color": color,
-                "pinned": bool("デスクトップに付箋として表示"),
-                "always_on_top": bool("付箋を最前面に"),
-                "done": bool("タスクの完了"),
-                "label": str("矢印のラベル"),
-                "link": str("リンクを追加: URL・パス・owner/repo#123・herdr:名前"),
-                "at": pair, "size": pair,
-            ], required: ["refs"]),
-            tool("remove", "要素を消す（ブロック・タスク・矢印・リンク）。グループは中身を残す（deep で中身ごと）。", [
-                "board": board, "refs": refs, "deep": bool("グループの中身も消す"),
-            ], required: ["refs"]),
-            tool("connect", "矢印を引く（同じ向きの矢印が既にあれば更新）。", [
-                "board": board,
-                "from": str("始点の ID か名前"), "to": str("終点の ID か名前"),
-                "label": str("ラベル"),
-                "sides": ["type": "array", "items": ["type": "string", "enum": Side.allCases.map(\.rawValue) + ["auto"]],
-                          "description": "[出る辺, 入る辺]。省略時は自動"],
-            ], required: ["from", "to"]),
-            tool("layout", "自動レイアウトで並べ直す。ref がグループならその中だけ、省略で図全体。", [
-                "board": board, "ref": str("グループの ID か名前"),
-            ]),
-        ]
-    }
-
-    private static func tool(_ name: String, _ description: String, _ props: [String: Any], required: [String] = []) -> [String: Any] {
-        ["name": name, "description": description,
-         "inputSchema": ["type": "object", "properties": props, "required": required]]
-    }
-
     // MARK: 実行
 
     public static func call(_ name: String, _ a: Args, store: BoardStore) throws -> String {

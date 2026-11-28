@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// 8桁の短いID。MCP経由で人間やAIが扱いやすいよう短くしている。
+/// 8桁の短いID。CLI で人間や AI が扱いやすいよう短くしている。
 public func makeID() -> String {
     String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
 }
@@ -320,7 +320,7 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         case id, text, x, y, width, height, color, pinned, alwaysOnTop, stickyFrame, links, kind, tasks, parent
     }
 
-    /// 手書きやMCPで書かれたJSONでも読めるよう、欠けたキーはデフォルト値で埋める。
+    /// 手書きや CLI で書かれた JSONでも読めるよう、欠けたキーはデフォルト値で埋める。
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)

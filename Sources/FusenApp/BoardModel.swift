@@ -2,7 +2,7 @@ import Foundation
 import FusenCore
 import Observation
 
-/// 1つの図（JSON ファイル1つ）の状態。変更は少し遅らせて保存し、外部（CLI / MCP）からの書き込みは監視して取り込む。
+/// 1つの図（JSON ファイル1つ）の状態。変更は少し遅らせて保存し、外部（CLI）からの書き込みは監視して取り込む。
 @MainActor
 @Observable
 final class BoardModel: Identifiable {

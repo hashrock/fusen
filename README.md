@@ -9,20 +9,20 @@
 - 図は 1 つの JSON ファイル。タブで複数開ける（⌘T 新規 / ⌘O 開く / ドロップで開く）
 - ブロックをピン留めすると、デスクトップに付箋として残る（全Spaces表示・最前面も可）
 - ブロックに GitHub Issue/PR・ローカルフォルダ・herdr ターミナル・URL を紐付けられる
-- CLI `fusen` と MCP サーバー（`fusen mcp`）から操作できる。`fusen --skill` でエージェント向けの使い方を出力
+- CLI `fusen` から操作できる。`fusen --skill` でエージェント向けの使い方を出力
 
 ## 構成
 
 ```
 Sources/
-  FusenCore/   モデル・JSON保存・操作（Tools）。アプリ/CLI/MCP で共有
+  FusenCore/   モデル・JSON保存・操作（Tools）。アプリと CLI で共有
   FusenApp/    SwiftUI アプリ本体 + 付箋ウィンドウ（NSPanel）
-  FusenCLI/    CLI `fusen`（サブコマンド・--skill・mcp）
+  FusenCLI/    CLI `fusen`（サブコマンド・--skill）
 ```
 
 データは図ごとの JSON ファイル。新規作成したものは `~/.fusen/boards/{id}.json`（`FUSEN_HOME` で変更可）。
 開いているタブの一覧は `~/.fusen/open.json` に書き出され、`fusen ls` で確認できる。
-アプリと MCP は同じファイルを読み書きし、アプリはディレクトリ監視で外部変更を取り込む。
+アプリと CLI は同じファイルを読み書きし、アプリはディレクトリ監視で外部変更を取り込む。
 
 ## 使い方
 
@@ -52,7 +52,7 @@ swift test
 | グループの中をダブルクリック | そこにノートを追加 |
 | 付箋の閉じるボタン | ピン留め解除（ブロックは残る） |
 
-## CLI / MCP
+## CLI
 
 動詞は 8 つ。対象は ID（ブロック・タスク・矢印・リンク共通）かブロックの名前で指す。
 
@@ -66,7 +66,5 @@ fusen rm <ref>... [--deep]
 fusen connect Web API --label 呼ぶ
 fusen layout [<group>]
 fusen --skill                             # エージェント向けの使い方
-claude mcp add fusen -- fusen mcp
 ```
 
-MCP ツール: `list_boards` `read_board` `apply_outline` `add` `set` `remove` `connect` `layout`

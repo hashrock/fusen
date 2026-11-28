@@ -226,11 +226,6 @@ struct CLIInstallView: View {
                     CopyableCommand(text: "export PATH=\"\(installer.display(installer.linkDirectory).replacingOccurrences(of: "~", with: "$HOME")):$PATH\"")
                 }
             }
-
-            Section("Claude Code から使う") {
-                Text("MCP サーバーとして登録:")
-                CopyableCommand(text: "claude mcp add fusen -- fusen mcp")
-            }
         }
         .formStyle(.grouped)
         .onAppear {

@@ -94,8 +94,6 @@ case "--help", "-h", "help":
     print(helpText)
 case "--version", "-v", "version":
     print(fusenVersion)
-case "mcp":
-    MCPServer.run(store: store)
 case "ls":
     run("list_boards", p)
 case "show":

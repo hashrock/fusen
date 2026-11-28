@@ -11,7 +11,7 @@ public enum BoardStoreError: Error, LocalizedError {
 }
 
 /// ボードを `~/.fusen/boards/{id}.json` に保存する。
-/// アプリと MCP サーバーの両方がこのファイルを直接読み書きし、アプリはディレクトリ監視で変更を拾う。
+/// アプリと CLI の両方がこのファイルを直接読み書きし、アプリはディレクトリ監視で変更を拾う。
 /// 環境変数 `FUSEN_HOME` で保存先を変えられる。
 public struct BoardStore: Sendable {
     public let root: URL
