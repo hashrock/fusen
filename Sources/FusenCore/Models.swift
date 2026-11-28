@@ -217,6 +217,28 @@ public struct Board: Codable, Equatable, Sendable {
         return g
     }
 
+    // MARK: リンク
+
+    /// work-notes の要約 1 行ぶんの高さ。task.json のあるフォルダをノートにリンク・解除するとき増減する
+    public static let workNoteRowHeight = 22.0
+
+    /// ノートなら、task.json のあるフォルダのリンクで要約 1 行ぶん高さを伸ばす
+    @discardableResult
+    public mutating func addLink(_ link: BlockLink, to blockID: String) -> BlockLink? {
+        guard let i = index(of: blockID) else { return nil }
+        blocks[i].links.append(link)
+        if !blocks[i].isGroup, WorkNotes.hasTask(link) { blocks[i].height += Self.workNoteRowHeight }
+        return link
+    }
+
+    public mutating func removeLink(_ linkID: String, from blockID: String) {
+        guard let i = index(of: blockID), let j = blocks[i].links.firstIndex(where: { $0.id == linkID }) else { return }
+        let link = blocks[i].links.remove(at: j)
+        if !blocks[i].isGroup, WorkNotes.hasTask(link) {
+            blocks[i].height = max(60, blocks[i].height - Self.workNoteRowHeight)
+        }
+    }
+
     // MARK: タスク
 
     /// タスク1行ぶんの高さ。追加・削除でノートの高さを増減する

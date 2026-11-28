@@ -141,26 +141,21 @@ struct WorkNoteSummary: View {
         }
     }
 
+    /// 1 行に収める（ノートの高さは Board.workNoteRowHeight ぶんしか伸ばさない）。
+    /// 幅が足りなければ next を省略し、バッジは削らない。
     private func content(_ note: WorkNote) -> some View {
-        VStack(alignment: .leading, spacing: 3 * scale) {
-            HStack(spacing: 4 * scale) {
-                WorkNoteStatusBadge(status: note.status, scale: scale)
-                if !note.next.isEmpty {
-                    Text(note.next)
-                        .font(.system(size: 11 * scale))
-                        .foregroundStyle(Color.black.opacity(0.7))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help("next: \(note.next)")
-                }
-            }
-            let badges = note.badges
-            if !badges.isEmpty {
-                HStack(spacing: 3 * scale) {
-                    ForEach(badges, id: \.what) { WorkNoteRecordBadge(badge: $0, scale: scale) }
-                }
-            }
+        HStack(spacing: 4 * scale) {
+            WorkNoteStatusBadge(status: note.status, scale: scale)
+            Text(note.next)
+                .font(.system(size: 11 * scale))
+                .foregroundStyle(Color.black.opacity(0.7))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(note.next.isEmpty ? "" : "next: \(note.next)")
+            ForEach(note.badges, id: \.what) { WorkNoteRecordBadge(badge: $0, scale: scale) }
         }
+        .frame(height: 16 * scale)
         .opacity(note.status.isClosed ? 0.45 : 1)
     }
 }
@@ -197,7 +192,7 @@ struct WorkNoteRecordBadge: View {
     var body: some View {
         HStack(spacing: 2 * scale) {
             if isUnderstood { Image(systemName: "checkmark.seal.fill") }
-            Text(badge.count > 1 ? "\(badge.what) ×\(badge.count)" : badge.what)
+            Text(badge.count > 1 ? "\(badge.what)×\(badge.count)" : badge.what)
         }
         .font(.system(size: 9 * scale, weight: isUnderstood ? .bold : .medium))
         .padding(.horizontal, 5 * scale)

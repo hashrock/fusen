@@ -375,11 +375,11 @@ final class BoardModel: Identifiable {
     func addLink(to blockID: String, kind: BlockLink.Kind, target: String) {
         let t = target.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        updateBlock(blockID) { $0.links.append(BlockLink(kind: kind, target: t)) }
+        mutate { $0.addLink(BlockLink(kind: kind, target: t), to: blockID) }
     }
 
     func removeLink(blockID: String, linkID: String) {
-        updateBlock(blockID) { $0.links.removeAll { $0.id == linkID } }
+        mutate { $0.removeLink(linkID, from: blockID) }
     }
 
     // MARK: - 保存・監視

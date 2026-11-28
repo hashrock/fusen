@@ -105,6 +105,11 @@ public enum WorkNotes {
         return home.appendingPathComponent("work-notes", isDirectory: true)
     }
 
+    /// work-notes のフォルダ（task.json がある）へのリンクか
+    public static func hasTask(_ link: BlockLink) -> Bool {
+        link.kind == .folder && FileManager.default.fileExists(atPath: taskFile(forFolder: link.target).path)
+    }
+
     /// フォルダリンクの target から task.json の場所を出す
     public static func taskFile(forFolder target: String) -> URL {
         URL(fileURLWithPath: (target as NSString).expandingTildeInPath, isDirectory: true)

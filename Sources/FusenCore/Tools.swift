@@ -172,8 +172,8 @@ public enum Tools {
                         if let top { b.blocks[i].alwaysOnTop = top }
                         if let (x, y) = at { Layout.shift(&b, id, dx: x - b.blocks[i].x, dy: y - b.blocks[i].y) }
                         if let (w, h) = size, let j = b.index(of: id) { b.blocks[j].width = w; b.blocks[j].height = h }
-                        if let link, let j = b.index(of: id) {
-                            b.blocks[j].links.append(BlockLink(kind: .detect(link), target: BlockLink.Kind.normalize(link)))
+                        if let link {
+                            b.addLink(BlockLink(kind: .detect(link), target: BlockLink.Kind.normalize(link)), to: id)
                         }
                         if let target {
                             if b.parentGroup(of: id)?.id != target {
@@ -225,7 +225,7 @@ public enum Tools {
                         b.edges.removeAll { $0.id == id }
                         removed.append(id)
                     case .link(let blockID, let linkID):
-                        if let i = b.index(of: blockID) { b.blocks[i].links.removeAll { $0.id == linkID } }
+                        b.removeLink(linkID, from: blockID)
                         removed.append(linkID)
                     }
                 }

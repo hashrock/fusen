@@ -286,8 +286,8 @@ public enum Outline {
                                 board.blocks[i].links[j].target = BlockLink.Kind.normalize(target)
                                 if let title { board.blocks[i].links[j].title = title }
                             } else if !board.blocks[i].links.contains(where: { $0.target == BlockLink.Kind.normalize(target) }) {
-                                board.blocks[i].links.append(BlockLink(kind: BlockLink.Kind.detect(target),
-                                                                       target: BlockLink.Kind.normalize(target), title: title))
+                                board.addLink(BlockLink(kind: BlockLink.Kind.detect(target),
+                                                        target: BlockLink.Kind.normalize(target), title: title), to: id)
                                 summary.links += 1
                             }
                         default:

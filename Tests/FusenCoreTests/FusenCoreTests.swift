@@ -226,3 +226,36 @@ import Testing
     #expect(WorkNotes.rootDirectory(environment: ["WORK_NOTES_DIR": "/tmp/wn"], home: home).path == "/tmp/wn")
     #expect(WorkNotes.taskFile(forFolder: "/a/2026-11-28-x").path == "/a/2026-11-28-x/task.json")
 }
+
+@Test func workNoteLinkGrowsNote() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wn-\(UUID().uuidString)")
+    let withTask = dir.appendingPathComponent("2026-11-28-a"), plain = dir.appendingPathComponent("plain")
+    try FileManager.default.createDirectory(at: withTask, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+    try Data(#"{"title":"a","status":"active","next":"","records":[]}"#.utf8).write(to: withTask.appendingPathComponent("task.json"))
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    var board = Board(id: "t", name: "t")
+    try Outline.apply(try Outline.parse("- n\n- g/"), to: &board)
+    let n = try board.resolveBlock("n"), g = try board.resolveBlock("g")
+    let h0 = board.block(n)!.height, gh0 = board.block(g)!.height
+
+    // task.json の無いフォルダや URL では伸びない
+    board.addLink(BlockLink(kind: .folder, target: plain.path), to: n)
+    board.addLink(BlockLink(kind: .url, target: "https://example.com"), to: n)
+    #expect(board.block(n)!.height == h0)
+
+    let l = board.addLink(BlockLink(kind: .folder, target: withTask.path), to: n)!
+    #expect(board.block(n)!.height == h0 + Board.workNoteRowHeight)
+    board.removeLink(l.id, from: n)
+    #expect(board.block(n)!.height == h0)
+    #expect(board.block(n)!.links.count == 2)
+
+    // グループは要約を出さないので伸ばさない
+    board.addLink(BlockLink(kind: .folder, target: withTask.path), to: g)
+    #expect(board.block(g)!.height == gh0)
+
+    // outline の link: 行も同じ
+    try Outline.apply(try Outline.parse("- n {id=\(n)}\n  - link: \(withTask.path)"), to: &board)
+    #expect(board.block(n)!.height == h0 + Board.workNoteRowHeight)
+}
