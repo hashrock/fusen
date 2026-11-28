@@ -142,27 +142,40 @@ struct WorkNoteSummary: View {
     }
 
     /// 1 行に収める（ノートの高さは Board.workNoteRowHeight ぶんしか伸ばさない）。
-    /// 幅が足りなければ next を省略し、バッジは削らない。
+    /// 幅が足りないときは、バッジを短い表記に → status を点だけに、の順で詰める。
+    /// next は残った幅にだけ出す。understood はいちばん大事なので先頭に置き、削らない。
     private func content(_ note: WorkNote) -> some View {
+        let badges = note.badges.sorted { a, b in (a.what == "understood" ? 0 : 1) < (b.what == "understood" ? 0 : 1) }
+        return ViewThatFits(in: .horizontal) {
+            row(note, badges, compactBadges: false, compactStatus: false)
+            row(note, badges, compactBadges: true, compactStatus: false)
+            row(note, badges, compactBadges: true, compactStatus: true)
+        }
+        .frame(height: 16 * scale)
+        .opacity(note.status.isClosed ? 0.45 : 1)
+    }
+
+    private func row(_ note: WorkNote, _ badges: [WorkNote.Badge], compactBadges: Bool, compactStatus: Bool) -> some View {
         HStack(spacing: 4 * scale) {
-            WorkNoteStatusBadge(status: note.status, scale: scale)
+            WorkNoteStatusBadge(status: note.status, scale: scale, compact: compactStatus)
+            ForEach(badges, id: \.what) { WorkNoteRecordBadge(badge: $0, scale: scale, compact: compactBadges) }
+            // 理想幅 0: next の長さで表示の段階が変わらないようにし、残った幅にだけ出す
             Text(note.next)
                 .font(.system(size: 11 * scale))
                 .foregroundStyle(Color.black.opacity(0.7))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .help(note.next.isEmpty ? "" : "next: \(note.next)")
-            ForEach(note.badges, id: \.what) { WorkNoteRecordBadge(badge: $0, scale: scale) }
         }
-        .frame(height: 16 * scale)
-        .opacity(note.status.isClosed ? 0.45 : 1)
     }
 }
 
 struct WorkNoteStatusBadge: View {
     let status: WorkNote.Status
     let scale: CGFloat
+    /// 色付きの点だけ
+    var compact = false
 
     private var color: Color {
         switch status {
@@ -173,6 +186,14 @@ struct WorkNoteStatusBadge: View {
     }
 
     var body: some View {
+        if compact {
+            Circle().fill(color).frame(width: 7 * scale, height: 7 * scale).help("status: \(status.label)")
+        } else {
+            label
+        }
+    }
+
+    private var label: some View {
         Text(status.label)
             .font(.system(size: 9 * scale, weight: .semibold))
             .padding(.horizontal, 5 * scale)
@@ -186,13 +207,18 @@ struct WorkNoteStatusBadge: View {
 struct WorkNoteRecordBadge: View {
     let badge: WorkNote.Badge
     let scale: CGFloat
+    /// 頭文字（understood は印だけ）
+    var compact = false
 
     private var isUnderstood: Bool { badge.what == "understood" }
 
     var body: some View {
         HStack(spacing: 2 * scale) {
             if isUnderstood { Image(systemName: "checkmark.seal.fill") }
-            Text(badge.count > 1 ? "\(badge.what)×\(badge.count)" : badge.what)
+            if !(compact && isUnderstood) {
+                let name = compact ? String(badge.what.prefix(1)).uppercased() : badge.what
+                Text(badge.count > 1 ? "\(name)×\(badge.count)" : name)
+            }
         }
         .font(.system(size: 9 * scale, weight: isUnderstood ? .bold : .medium))
         .padding(.horizontal, 5 * scale)

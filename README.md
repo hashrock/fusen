@@ -13,7 +13,7 @@
 
 ## ダウンロード
 
-**[Fusen 0.1.0 をダウンロード](https://github.com/hashrock/fusen/releases/download/v0.1.0/Fusen-0.1.0.zip)**
+**[Fusen 0.2.0 をダウンロード](https://github.com/hashrock/fusen/releases/download/v0.2.0/Fusen-0.2.0.zip)**
 （[リリース一覧](https://github.com/hashrock/fusen/releases/latest)）
 
 展開して `Fusen.app` をアプリケーションフォルダへ。Developer ID 署名と公証済み。
