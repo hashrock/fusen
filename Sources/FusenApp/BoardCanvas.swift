@@ -8,7 +8,6 @@ import SwiftUI
 /// - 背景ダブルクリック: ブロック追加
 struct BoardCanvas: View {
     @Bindable var model: BoardModel
-    @State private var panStart: CGSize?
     @State private var linkDrag: LinkDrag?
     @FocusState private var focused: Bool
 
@@ -24,7 +23,7 @@ struct BoardCanvas: View {
             ZStack(alignment: .topLeading) {
                 GridBackground(pan: model.pan, zoom: model.zoom)
                     .contentShape(Rectangle())
-                    .gesture(panGesture)
+                    .gesture(marqueeGesture(model))
                     .onTapGesture(count: 2, coordinateSpace: .named("canvas")) { loc in
                         let id = model.addBlock(centeredAt: model.toBoard(loc))
                         // 同じクリックで下の選択解除（simultaneousGesture）も走るので、その後に選択・編集を始める
@@ -34,7 +33,7 @@ struct BoardCanvas: View {
                         }
                     }
                     .simultaneousGesture(TapGesture().onEnded {
-                        model.selection = []
+                        if !BoardModel.additiveModifier { model.selection = [] }
                         model.editingID = nil
                         model.editingTaskID = nil
                         focused = true
@@ -68,6 +67,14 @@ struct BoardCanvas: View {
                 // （ドラッグ中にビュー構造を変えると描画が遅れるので、常に置いておく）
                 EdgeLayer(model: model, linkDrag: linkDrag, previewOnly: true)
                     .allowsHitTesting(false)
+
+                // 範囲選択の矩形（ドラッグ中にビュー構造を変えないよう常に置く）
+                Canvas { ctx, _ in
+                    guard let r = model.marquee else { return }
+                    ctx.fill(Path(r), with: .color(Color.accentColor.opacity(0.08)))
+                    ctx.stroke(Path(r), with: .color(Color.accentColor.opacity(0.8)), lineWidth: 1)
+                }
+                .allowsHitTesting(false)
             }
             .coordinateSpace(.named("canvas"))
             .background(CanvasEventCatcher(model: model))
@@ -83,15 +90,6 @@ struct BoardCanvas: View {
         .onAppear { focused = true }
     }
 
-    private var panGesture: some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { v in
-                if panStart == nil { panStart = model.pan }
-                guard let s = panStart else { return }
-                model.pan = CGSize(width: s.width + v.translation.width, height: s.height + v.translation.height)
-            }
-            .onEnded { _ in panStart = nil }
-    }
 
     private func endLink(from: String, side: Side, at point: CGPoint) {
         linkDrag = nil
@@ -161,7 +159,7 @@ struct CanvasEventCatcher: NSViewRepresentable {
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [
                 .scrollWheel, .magnify, .rightMouseDown, .leftMouseDown,
-                .otherMouseDown, .otherMouseDragged, .otherMouseUp,
+                .otherMouseDown, .otherMouseDragged, .otherMouseUp, .keyDown,
             ]) { [weak self] event in
                 guard let self else { return event }
                 return MainActor.assumeIsolated { self.handle(event) }
@@ -224,6 +222,19 @@ struct CanvasEventCatcher: NSViewRepresentable {
                 guard inside else { return event }
                 showContextMenu(at: p, event: event, model: model)
                 return nil
+
+            case .keyDown:
+                // 文字入力中（フィールドエディタが最初の応答者）は横取りしない
+                guard !(window?.firstResponder is NSTextView) else { return event }
+                if event.charactersIgnoringModifiers == "a", event.modifierFlags.contains(.command) {
+                    model.selectAll()
+                    return nil
+                }
+                if event.keyCode == 53, !model.selection.isEmpty {   // Esc
+                    model.selection = []
+                    return nil
+                }
+                return event
 
             case .leftMouseDown where event.modifierFlags.contains(.control):
                 // control+クリック = 右クリック
@@ -362,4 +373,12 @@ struct GridBackground: View {
         }
         .background(Color(nsColor: .textBackgroundColor))
     }
+}
+
+/// 範囲選択のドラッグ（キャンバスの背景とグループの中の空いた所で使う）
+@MainActor
+func marqueeGesture(_ model: BoardModel) -> some Gesture {
+    DragGesture(minimumDistance: 3, coordinateSpace: .named("canvas"))
+        .onChanged { model.marqueeChanged(from: $0.startLocation, to: $0.location) }
+        .onEnded { _ in model.marqueeEnded() }
 }

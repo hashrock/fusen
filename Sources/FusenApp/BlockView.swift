@@ -48,12 +48,13 @@ struct BlockView: View {
             .overlay(alignment: .bottom) { if showPorts { portHandle(.bottom).offset(y: 12) } }
             .overlay(alignment: .leading) { if showPorts { portHandle(.left).offset(x: -12) } }
             .onHover { hovering = $0 }
-            .gesture(moveGesture, including: isEditing ? .subviews : .all)
+            // グループは中の空いた所で範囲選択、タイトル部分で移動（groupContent）
+            .gesture(block.isGroup ? AnyGesture(marqueeGesture(model).map { _ in () }) : AnyGesture(moveGesture.map { _ in () }),
+                     including: isEditing ? .subviews : .all)
             .onTapGesture(count: 2, coordinateSpace: .named("canvas")) { loc in doubleClick(at: loc) }
             // onTapGesture だとダブルクリック判定の待ち（約0.5秒）が入るので、同時認識で即座に選択する
             .simultaneousGesture(TapGesture().onEnded {
-                if model.editingID != block.id { model.editingID = nil }
-                model.selection = [block.id]
+                model.click(block.id)
                 onSelect()
             })
             .onChange(of: isEditing) { was, now in
@@ -105,6 +106,9 @@ struct BlockView: View {
         .font(.system(size: 12 * z))
         .padding(.horizontal, 10 * z)
         .frame(height: titleBand)
+        .contentShape(Rectangle())
+        .gesture(moveGesture, including: isEditing ? .subviews : .all)
+        .help("ドラッグで移動")
     }
 
     private var noteContent: some View {
@@ -167,7 +171,7 @@ struct BlockView: View {
         DragGesture(minimumDistance: 3, coordinateSpace: .named("canvas"))
             .onChanged { v in
                 if moveStarts == nil {
-                    if !isSelected { model.selection = [block.id] }
+                    if !isSelected { model.click(block.id) }
                     moveStarts = model.moveTargets(grabbing: block.id)
                     onSelect()
                 }

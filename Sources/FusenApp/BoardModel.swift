@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import FusenCore
 import Observation
@@ -21,6 +22,52 @@ final class BoardModel: Identifiable {
     /// 編集中のタスク
     var editingTaskID: String?
     var linkPrompt: LinkPrompt?
+    /// 範囲選択中の矩形（ビュー座標）
+    var marquee: CGRect?
+    @ObservationIgnored private var marqueeBase: Set<String> = []
+
+    /// ⇧ か ⌘ を押しているか（選択に足す・外す）
+    static var additiveModifier: Bool {
+        !NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty
+    }
+
+    /// クリックでの選択。⇧ / ⌘ を押していれば足したり外したりする
+    func click(_ id: String) {
+        if editingID != id { editingID = nil }
+        editingTaskID = nil
+        if Self.additiveModifier {
+            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+        } else {
+            selection = [id]
+        }
+    }
+
+    /// 範囲選択。ノートは枠にかかれば、グループは枠に収まれば選ぶ。⇧ / ⌘ なら今の選択に足す。
+    func marqueeChanged(from a: CGPoint, to b: CGPoint) {
+        if marquee == nil {
+            marqueeBase = Self.additiveModifier ? selection : []
+            editingID = nil
+            editingTaskID = nil
+        }
+        let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+        marquee = r
+        var hits = Set<String>()
+        for blk in board.blocks {
+            let f = toView(blk.frame)
+            if blk.isGroup ? r.contains(f) : r.intersects(f) { hits.insert(blk.id) }
+        }
+        selection = marqueeBase.union(hits)
+    }
+
+    func marqueeEnded() {
+        marquee = nil
+    }
+
+    func selectAll() {
+        editingID = nil
+        editingTaskID = nil
+        selection = Set(board.blocks.map(\.id))
+    }
 
     // MARK: ビューポート（保存しない表示状態）。ビュー座標 = ボード座標 × zoom + pan
 
