@@ -6,7 +6,7 @@
 
 ## ダウンロード
 
-**[Fusen 0.3.1 をダウンロード](https://github.com/hashrock/fusen/releases/download/v0.3.1/Fusen-0.3.1.zip)**
+**[Fusen 0.4.0 をダウンロード](https://github.com/hashrock/fusen/releases/download/v0.4.0/Fusen-0.4.0.zip)**
 （[リリース一覧](https://github.com/hashrock/fusen/releases/latest)）
 
 展開して `Fusen.app` をアプリケーションフォルダへ。Developer ID 署名と公証済み。
@@ -40,8 +40,9 @@
 | グループのタイトルをドラッグ | グループを中身ごと移動 |
 | グループの中をダブルクリック | そこにノートを追加 |
 | ⌘G / ⇧⌘N | 選択をグループで囲む / 新しいグループ |
-| ⌘L | タスクを追加（Enter で次のタスク） |
+| ⌘L | タスクを追加（Enter で次のタスク、空のまま Backspace で消して上のタスクへ） |
 | ⇧⌘P | デスクトップにピン留め（付箋の × で外す） |
+| 付箋 | クリックしてそのまま書ける。右上のボタンでボードのそのノートを開く |
 | ⇧⌘L / ⌥⌘S | 自動レイアウト / アウトラインの表示切り替え |
 | Delete / ⌘⌫ | 削除 |
 | 右クリック | 色・リンク・タスク・グループ化などのメニュー |

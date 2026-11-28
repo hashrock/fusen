@@ -21,7 +21,7 @@ struct BoardCanvas: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                GridBackground(pan: model.pan, zoom: model.zoom)
+                GridBackground(pan: model.pan, zoom: model.scale)
                     .contentShape(Rectangle())
                     .gesture(marqueeGesture(model))
                     .onTapGesture(count: 2, coordinateSpace: .named("canvas")) { loc in
@@ -279,7 +279,7 @@ struct EdgeLayer: View {
             board.blocks.map { ($0.id, model.toView($0.frame)) },
             uniquingKeysWith: { a, _ in a }
         )
-        let zoom = model.zoom
+        let zoom = model.scale
         let target = linkDrag.flatMap { model.portTarget(atView: $0.point, excluding: $0.from) }
         Canvas { ctx, _ in
             let color = Color.primary.opacity(0.55)

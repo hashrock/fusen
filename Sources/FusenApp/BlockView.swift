@@ -20,7 +20,7 @@ struct BlockView: View {
     private var isEditing: Bool { model.editingID == block.id }
     private var showPorts: Bool { (isSelected || hovering) && !isEditing }
     /// ズーム倍率。サイズ・文字・余白にこれを掛けて描く（scaleEffect だと編集中の TextField が追従しないため）
-    private var z: CGFloat { model.zoom }
+    private var z: CGFloat { model.scale }
     private var viewFrame: CGRect { model.toView(block.frame) }
     private var radius: CGFloat { (block.isGroup ? 12 : 8) * z }
     /// グループのタイトル部分の高さ（ここをダブルクリックするとタイトル編集）
@@ -117,7 +117,8 @@ struct BlockView: View {
             if !block.tasks.isEmpty {
                 VStack(alignment: .leading, spacing: 2 * z) {
                     ForEach(block.tasks) { task in
-                        TaskRow(model: model, blockID: block.id, task: task, scale: z)
+                        TaskRow(model: model, blockID: block.id, task: task, scale: z,
+                                editingID: Binding(get: { model.editingTaskID }, set: { model.editingTaskID = $0 }))
                     }
                 }
             }
@@ -229,13 +230,13 @@ struct TaskRow: View {
     let blockID: String
     let task: TaskItem
     var scale: CGFloat = 1
-    /// false なら完了の切り替えだけできる（付箋ウィンドウ用）
-    var editable = true
+    /// 編集中のタスク。ボードと付箋でそれぞれ持つ（同じタスクを両方で編集し合わないように）
+    @Binding var editingID: String?
 
     @State private var draft = ""
     @FocusState private var focused: Bool
 
-    private var isEditing: Bool { editable && model.editingTaskID == task.id }
+    private var isEditing: Bool { editingID == task.id }
 
     var body: some View {
         HStack(spacing: 5 * scale) {
@@ -253,16 +254,20 @@ struct TaskRow: View {
                     .textFieldStyle(.plain)
                     .focused($focused)
                     // Enter で確定して次のタスクへ、Esc で確定して終了
-                    .onSubmit { model.commitTask(task.id, in: blockID, text: draft, addNext: true) }
-                    .onExitCommand { model.commitTask(task.id, in: blockID, text: draft, addNext: false) }
+                    .onSubmit { commit(addNext: true) }
+                    .onExitCommand { commit(addNext: false) }
+                    // 空のときの Backspace でタスクを消し、上のタスクへ
+                    // （入力欄が Backspace を先に処理するので onKeyPress では届かない。キーを先回りして見る）
+                    .background(EmptyBackspaceCatcher(isEmpty: draft.isEmpty) {
+                        editingID = model.removeTaskReturningPrevious(task.id, in: blockID)
+                    })
                     .onAppear {
                         draft = task.text
                         focused = true
                     }
+                    .background(CursorToEnd())
                     .onChange(of: focused) { _, f in
-                        if !f && model.editingTaskID == task.id {
-                            model.commitTask(task.id, in: blockID, text: draft, addNext: false)
-                        }
+                        if !f && editingID == task.id { commit(addNext: false) }
                     }
             } else {
                 Text(task.text.isEmpty ? " " : task.text)
@@ -271,13 +276,18 @@ struct TaskRow: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        if editable { model.editingTaskID = task.id }
-                    }
+                    .onTapGesture(count: 2) { editingID = task.id }
             }
         }
         .font(.system(size: 12 * scale))
         .frame(height: 18 * scale)
+    }
+
+    private func commit(addNext: Bool) {
+        if editingID == task.id { editingID = nil }
+        if let next = model.commitTask(task.id, in: blockID, text: draft, addNext: addNext) {
+            editingID = next
+        }
     }
 }
 
@@ -360,5 +370,67 @@ struct LinkChip: View {
         default:
             return link.target
         }
+    }
+}
+
+/// フォーカスした入力欄は全選択になるので、カーソルを末尾に移す（続けて打てるように）。
+/// 入力欄と同じウィンドウの、編集中のテキスト（フィールドエディタ）に直接指示する。
+struct CursorToEnd: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ v: NSView, context: Context) {}
+
+    final class Probe: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // フォーカスが入るのを待ってから（2 回分の runloop）
+            DispatchQueue.main.async { [weak self] in
+                DispatchQueue.main.async {
+                    guard let tv = self?.window?.firstResponder as? NSTextView else { return }
+                    tv.setSelectedRange(NSRange(location: tv.string.utf16.count, length: 0))
+                }
+            }
+        }
+    }
+}
+
+/// 入力欄が空のときの Backspace を、入力欄より先に受け取る（同じウィンドウのキー入力だけ）
+struct EmptyBackspaceCatcher: NSViewRepresentable {
+    let isEmpty: Bool
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> CatcherView {
+        let v = CatcherView()
+        v.isEmpty = isEmpty
+        v.action = action
+        return v
+    }
+
+    func updateNSView(_ v: CatcherView, context: Context) {
+        v.isEmpty = isEmpty
+        v.action = action
+    }
+
+    final class CatcherView: NSView {
+        var isEmpty = false
+        var action: () -> Void = {}
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, event.window === self.window, self.isEmpty, event.keyCode == 51,
+                      event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+                else { return event }
+                MainActor.assumeIsolated { self.action() }
+                return nil
+            }
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
 }

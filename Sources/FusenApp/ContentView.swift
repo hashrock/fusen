@@ -5,6 +5,7 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var workspace: Workspace
     @State private var dropTargeted = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,6 +26,7 @@ struct ContentView: View {
             }
         }
         .navigationTitle(workspace.current?.board.name ?? "Fusen")
+        .onAppear { workspace.openMainWindow = { openWindow(id: "main") } }
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button { workspace.showOutline.toggle() } label: {

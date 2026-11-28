@@ -7,9 +7,12 @@ import SwiftUI
 final class StickyManager: NSObject, NSWindowDelegate {
     private let model: BoardModel
     private var panels: [String: NSPanel] = [:]
+    /// 付箋の「ボードで表示」
+    private let showInBoard: (String) -> Void
 
-    init(model: BoardModel) {
+    init(model: BoardModel, showInBoard: @escaping (String) -> Void) {
         self.model = model
+        self.showInBoard = showInBoard
         super.init()
         model.onBoardChanged = { [weak self] board in self?.sync(board) }
         sync(model.board)
@@ -50,7 +53,7 @@ final class StickyManager: NSObject, NSWindowDelegate {
 
     private func makePanel(for block: Block) -> NSPanel {
         let frame = block.stickyFrame?.cgRect ?? defaultFrame(for: block)
-        let panel = NSPanel(
+        let panel = StickyPanel(
             contentRect: frame,
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
@@ -69,9 +72,19 @@ final class StickyManager: NSObject, NSWindowDelegate {
         panel.becomesKeyOnlyIfNeeded = true
         panel.minSize = NSSize(width: 140, height: 90)
 
-        let hosting = NSHostingView(rootView: StickyView(model: model, blockID: block.id))
+        let id = block.id
+        let hosting = StickyHostingView(rootView: StickyView(model: model, blockID: id,
+                                                         showInBoard: { [weak self] in self?.showInBoard(id) }))
         hosting.sizingOptions = []
         panel.contentView = hosting
+        // ボタンはタイトルバーの部品として置く（中身に重ねると、アプリが前面にないときクリックが届かない）
+        let toolbar = StickyHostingView(rootView: StickyToolbar(model: model, blockID: id,
+                                                                showInBoard: { [weak self] in self?.showInBoard(id) }))
+        toolbar.frame = NSRect(x: 0, y: 0, width: 56, height: 28)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .trailing
+        accessory.view = toolbar
+        panel.addTitlebarAccessoryViewController(accessory)
         panel.delegate = self
         panel.orderFrontRegardless()
         panels[block.id] = panel
@@ -114,42 +127,58 @@ final class StickyManager: NSObject, NSWindowDelegate {
     }
 }
 
+/// アプリが前面にないときも、最初のクリックで本文やタスクに書けるように、クリックの前にキーウィンドウになる。
+/// nonactivatingPanel なのでアプリ自体は前面に出ない（使っているアプリの邪魔をしない）。
+final class StickyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, !isKeyWindow { makeKey() }
+        super.sendEvent(event)
+    }
+}
+
+/// ほかのアプリを使っているときも、付箋のボタンや本文が最初のクリックから反応するように
+final class StickyHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 struct StickyView: View {
     let model: BoardModel
     let blockID: String
+    let showInBoard: () -> Void
 
-    @State private var editing = false
     @State private var draft = ""
+    @State private var editingTask: String?
     @FocusState private var focused: Bool
 
     var body: some View {
         if let block = model.board.block(blockID) {
             VStack(alignment: .leading, spacing: 8) {
-                if editing {
-                    TextField("テキスト", text: $draft, axis: .vertical)
-                        .textFieldStyle(.plain)
+                // クリックしてそのまま書ける。打つたびにボードへ反映する
+                ZStack(alignment: .topLeading) {
+                    if draft.isEmpty && !focused {
+                        Text("メモ…").foregroundStyle(Color.black.opacity(0.3)).padding(.leading, 5)
+                    }
+                    TextEditor(text: $draft)
+                        .scrollContentBackground(.hidden)
+                        .scrollIndicators(.never)
                         .focused($focused)
-                        .onSubmit { commit() }
-                        .onExitCommand { commit() }
-                        .onChange(of: focused) { _, f in if !f { commit() } }
-                } else {
-                    Text(block.text.isEmpty ? " " : block.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
-                            draft = block.text
-                            editing = true
-                            focused = true
+                        .onChange(of: draft) { _, t in
+                            if t != block.text { model.updateBlock(blockID) { $0.text = t } }
                         }
+                        .onExitCommand { focused = false }
                 }
+                .frame(maxWidth: .infinity, minHeight: 22, maxHeight: block.tasks.isEmpty ? .infinity : nil, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: !block.tasks.isEmpty)
                 if !block.tasks.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(block.tasks) { task in
-                            TaskRow(model: model, blockID: blockID, task: task, editable: false)
+                            TaskRow(model: model, blockID: blockID, task: task, editingID: $editingTask)
                         }
                     }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
                 WorkNoteSummaries(links: block.links)
                 LinkChips(links: block.links)
             }
@@ -159,27 +188,40 @@ struct StickyView: View {
             .padding(.bottom, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(block.color.fill.ignoresSafeArea())
-            .overlay(alignment: .topTrailing) {
-                Button {
-                    model.updateBlock(blockID) { $0.alwaysOnTop.toggle() }
-                } label: {
-                    Image(systemName: block.alwaysOnTop ? "pin.circle.fill" : "pin.circle")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color.black.opacity(block.alwaysOnTop ? 0.7 : 0.35))
-                }
-                .buttonStyle(.plain)
-                .help(block.alwaysOnTop ? "最前面表示をやめる" : "常に最前面に表示")
-                .padding(.trailing, 8)
-                .offset(y: -22)
-            }
             .environment(\.colorScheme, .light)
+            .onAppear { draft = block.text }
+            // CLI やボードで書き換わったら、入力中でなければ取り込む
+            .onChange(of: block.text) { _, t in if !focused && t != draft { draft = t } }
         }
     }
+}
 
-    private func commit() {
-        guard editing else { return }
-        editing = false
-        let text = draft
-        model.updateBlock(blockID) { $0.text = text }
+/// 付箋のタイトルバー右側: ボードで表示・最前面
+struct StickyToolbar: View {
+    let model: BoardModel
+    let blockID: String
+    let showInBoard: () -> Void
+
+    var body: some View {
+        let top = model.board.block(blockID)?.alwaysOnTop ?? false
+        HStack(spacing: 8) {
+            Button(action: showInBoard) {
+                Image(systemName: "rectangle.portrait.and.arrow.forward")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.black.opacity(0.4))
+            }
+            .help("ボードで表示")
+            Button {
+                model.updateBlock(blockID) { $0.alwaysOnTop.toggle() }
+            } label: {
+                Image(systemName: top ? "pin.circle.fill" : "pin.circle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.black.opacity(top ? 0.7 : 0.35))
+            }
+            .help(top ? "最前面表示をやめる" : "常に最前面に表示")
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, 8)
+        .frame(maxHeight: .infinity)
     }
 }

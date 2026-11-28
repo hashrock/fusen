@@ -72,18 +72,23 @@ final class BoardModel: Identifiable {
     // MARK: ビューポート（保存しない表示状態）。ビュー座標 = ボード座標 × zoom + pan
 
     var pan: CGSize = .zero
+    /// 表示上の倍率（100% = 1）
     var zoom: CGFloat = 1
+    /// 100% のときに実際に描く倍率。図の座標 1 を画面の 1.25pt で描くと文字が読みやすい
+    static let baseScale: CGFloat = 1.25
+    /// 実際に描く倍率（座標変換・描画はこちらを使う）
+    var scale: CGFloat { zoom * Self.baseScale }
     /// キャンバスの表示サイズ。キャンバスが更新する。
     @ObservationIgnored var viewSize = CGSize(width: 800, height: 600)
     static let zoomRange: ClosedRange<CGFloat> = 0.2...4
 
     func toBoard(_ p: CGPoint) -> CGPoint {
-        CGPoint(x: (p.x - pan.width) / zoom, y: (p.y - pan.height) / zoom)
+        CGPoint(x: (p.x - pan.width) / scale, y: (p.y - pan.height) / scale)
     }
 
     func toView(_ r: CGRect) -> CGRect {
-        CGRect(x: r.minX * zoom + pan.width, y: r.minY * zoom + pan.height,
-               width: r.width * zoom, height: r.height * zoom)
+        CGRect(x: r.minX * scale + pan.width, y: r.minY * scale + pan.height,
+               width: r.width * scale, height: r.height * scale)
     }
 
     /// 「新しいブロック」を置く位置（ボード座標）
@@ -98,7 +103,7 @@ final class BoardModel: Identifiable {
         let z = min(max(zoom * factor, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
         guard z != zoom else { return }
         zoom = z
-        pan = CGSize(width: anchor.x - b.x * z, height: anchor.y - b.y * z)
+        pan = CGSize(width: anchor.x - b.x * scale, height: anchor.y - b.y * scale)
     }
 
     func resetZoom() {
@@ -362,7 +367,7 @@ final class BoardModel: Identifiable {
         let r = toView(b.frame)
         let visible = CGRect(origin: .zero, size: viewSize).insetBy(dx: 20, dy: 20)
         guard !visible.contains(r) else { return }
-        pan = CGSize(width: viewSize.width / 2 - b.center.x * zoom, height: viewSize.height / 2 - b.center.y * zoom)
+        pan = CGSize(width: viewSize.width / 2 - b.center.x * scale, height: viewSize.height / 2 - b.center.y * scale)
     }
 
     func autoLayout(_ group: String?) {
@@ -371,13 +376,20 @@ final class BoardModel: Identifiable {
 
     // MARK: タスク
 
-    func addTask(to blockID: String, after taskID: String? = nil) {
+    /// 空のタスクを足して ID を返す（編集状態は呼び出し側が持つ）
+    @discardableResult
+    func insertTask(to blockID: String, after taskID: String? = nil) -> String? {
         var created: TaskItem?
         mutate { created = $0.addTask("", to: blockID, after: taskID) }
-        if let t = created {
+        return created?.id
+    }
+
+    /// ボードでタスクを足して、そのまま編集を始める
+    func addTask(to blockID: String, after taskID: String? = nil) {
+        if let id = insertTask(to: blockID, after: taskID) {
             selection = [blockID]
             editingID = nil
-            editingTaskID = t.id
+            editingTaskID = id
         }
     }
 
@@ -387,18 +399,26 @@ final class BoardModel: Identifiable {
         }
     }
 
-    /// 編集の確定。空なら消す。addNext なら次のタスクを追加して編集を続ける。
-    func commitTask(_ taskID: String, in blockID: String, text: String, addNext: Bool) {
-        if editingTaskID == taskID { editingTaskID = nil }
+    /// 編集の確定。空なら消す。addNext なら次のタスクを足して、その ID を返す。
+    @discardableResult
+    func commitTask(_ taskID: String, in blockID: String, text: String, addNext: Bool) -> String? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty {
             mutate { $0.removeTask(taskID, from: blockID) }
-            return
+            return nil
         }
         updateBlock(blockID) { b in
             if let j = b.tasks.firstIndex(where: { $0.id == taskID }) { b.tasks[j].text = t }
         }
-        if addNext { addTask(to: blockID, after: taskID) }
+        return addNext ? insertTask(to: blockID, after: taskID) : nil
+    }
+
+    /// タスクを消して、一つ上のタスクの ID を返す（空のタスクで Backspace したとき）
+    func removeTaskReturningPrevious(_ taskID: String, in blockID: String) -> String? {
+        let tasks = board.block(blockID)?.tasks ?? []
+        let previous = tasks.firstIndex { $0.id == taskID }.flatMap { $0 > 0 ? tasks[$0 - 1].id : nil }
+        mutate { $0.removeTask(taskID, from: blockID) }
+        return previous
     }
 
     func removeTask(_ taskID: String, from blockID: String) {

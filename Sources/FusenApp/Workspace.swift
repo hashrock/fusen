@@ -53,7 +53,10 @@ final class Workspace {
         do {
             let model = try BoardModel(url: url, store: store)
             documents.append(model)
-            stickies[model.id] = StickyManager(model: model)
+            stickies[model.id] = StickyManager(model: model) { [weak self, weak model] blockID in
+                guard let self, let model else { return }
+                self.showInBoard(model, blockID)
+            }
             if select { currentID = model.id }
             persist()
             return true
@@ -105,6 +108,20 @@ final class Workspace {
             currentID = documents.indices.contains(i) ? documents[i].id : documents.last?.id
         }
         persist()
+    }
+
+    /// メインウィンドウを開く（ContentView が覚えさせる。閉じていても開き直せる）
+    @ObservationIgnored var openMainWindow: (() -> Void)?
+
+    /// 付箋から: その図のタブに切り替えてノートを選び、見える位置まで動かす
+    func showInBoard(_ model: BoardModel, _ blockID: String) {
+        currentID = model.id
+        model.selection = [blockID]
+        model.editingID = nil
+        openMainWindow?()
+        NSApp.activate(ignoringOtherApps: true)
+        // キャンバスの大きさが決まってからスクロールする
+        DispatchQueue.main.async { model.reveal(blockID) }
     }
 
     func closeCurrent() {
