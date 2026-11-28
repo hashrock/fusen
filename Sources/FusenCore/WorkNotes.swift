@@ -43,18 +43,33 @@ public struct WorkNote: Equatable, Sendable {
         public var latest: Record
     }
 
+    public struct Todo: Equatable, Sendable {
+        public var text: String
+        public var done: Bool
+    }
+
     public static let knownWhats = ["review", "simplify", "test", "check", "understood"]
 
     public var title: String
     public var status: Status
     public var next: String
     public var records: [Record]
+    /// カードの本文（省略可）
+    public var body: String
+    /// カードのチェックリスト（省略可）
+    public var todos: [Todo]
+    /// 関連先: PR・Issue・URL・herdr:名前（省略可）
+    public var links: [String]
 
-    public init(title: String = "", status: Status = .active, next: String = "", records: [Record] = []) {
+    public init(title: String = "", status: Status = .active, next: String = "", records: [Record] = [],
+                body: String = "", todos: [Todo] = [], links: [String] = []) {
         self.title = title
         self.status = status
         self.next = next
         self.records = records
+        self.body = body
+        self.todos = todos
+        self.links = links
     }
 
     /// 型が違う項目や欠けた項目は空として読む。JSON のオブジェクトでなければ throw する。
@@ -66,11 +81,18 @@ public struct WorkNote: Equatable, Sendable {
             guard let r = item as? [String: Any], let what = r["what"] as? String, !what.isEmpty else { return nil }
             return Record(at: r["at"] as? String ?? "", what: what, text: r["text"] as? String ?? "")
         }
+        let todos = (json["todos"] as? [Any] ?? []).compactMap { item -> Todo? in
+            guard let t = item as? [String: Any], let text = t["text"] as? String else { return nil }
+            return Todo(text: text, done: t["done"] as? Bool ?? false)
+        }
         return WorkNote(
             title: json["title"] as? String ?? "",
             status: Status(json["status"] as? String ?? "active"),
             next: json["next"] as? String ?? "",
-            records: records
+            records: records,
+            body: json["body"] as? String ?? "",
+            todos: todos,
+            links: (json["links"] as? [Any] ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty }
         )
     }
 
@@ -108,6 +130,36 @@ public enum WorkNotes {
     /// work-notes のフォルダ（task.json がある）へのリンクか
     public static func hasTask(_ link: BlockLink) -> Bool {
         link.kind == .folder && FileManager.default.fileExists(atPath: taskFile(forFolder: link.target).path)
+    }
+
+    /// カードとして置くフォルダ。task.json のパスを渡されたらそのフォルダにし、~ で短くする
+    public static func cardSource(_ path: String) -> String {
+        var url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+        if url.lastPathComponent == "task.json" { url.deleteLastPathComponent() }
+        return (url.path as NSString).abbreviatingWithTildeInPath
+    }
+
+    public static func readNote(folder: String) -> WorkNote? {
+        try? WorkNote.parse(Data(contentsOf: taskFile(forFolder: folder)))
+    }
+
+    /// カードの高さの見積もり（中身が収まるように）。表示側と同じ行の積み方で数える
+    public static func cardHeight(_ note: WorkNote?, width: Double) -> Double {
+        guard let note else { return 120 }
+        let inner = max(80, width - 20)
+        var h = 10.0 + 24          // 上の余白 + 見出し（status と件名）
+        if !note.body.isEmpty {
+            // 1 文字 13pt 前後で折り返すとみて、最大 4 行
+            let lines = note.body.split(separator: "\n", omittingEmptySubsequences: false).reduce(0.0) { acc, line in
+                acc + max(1, (Double(line.count) * 13 / inner).rounded(.up))
+            }
+            h += min(4, lines) * 17 + 4
+        }
+        h += Double(note.todos.count) * 20
+        if !note.next.isEmpty { h += 18 }
+        if !note.records.isEmpty { h += 20 }
+        h += 24 + 10               // リンクのチップ + 下の余白
+        return h.rounded()
     }
 
     /// フォルダリンクの target から task.json の場所を出す

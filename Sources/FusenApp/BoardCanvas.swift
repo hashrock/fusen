@@ -77,6 +77,8 @@ struct BoardCanvas: View {
                 .allowsHitTesting(false)
             }
             .coordinateSpace(.named("canvas"))
+            // work-notes のフォルダ（か task.json）をドロップしたらカードに。ほかの JSON はタブで開く
+            .dropDestination(for: URL.self) { urls, loc in model.handleDrop(urls, at: loc) }
             .background(CanvasEventCatcher(model: model))
             .clipped()
             .overlay(alignment: .bottomTrailing) { ZoomIndicator(model: model).padding(10) }

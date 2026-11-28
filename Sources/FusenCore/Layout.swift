@@ -46,7 +46,7 @@ public enum Layout {
     }
 
     /// グループを中身に合わせて広げ、広がった分だけ下・右の兄弟をずらす。祖先にも同じことをする。
-    static func growMakingRoom(_ board: inout Board, group id: String) {
+    public static func growMakingRoom(_ board: inout Board, group id: String) {
         var cur: String? = id
         var seen: Set<String> = []
         while let gid = cur, !seen.contains(gid), let before = board.block(gid)?.frame {

@@ -318,7 +318,7 @@ final class BoardModel: Identifiable {
                 switch kind {
                 case .note: ok = b.moveTask(id, to: target)
                 case .task: if let owner { ok = b.moveTask(id, to: owner, before: target) }
-                case .group: ok = false
+                case .group, .card: ok = false
                 }
                 return
             }
@@ -327,7 +327,7 @@ final class BoardModel: Identifiable {
                 guard b.parentGroup(of: id)?.id != target else { return }
                 ok = b.setParent(id, to: target)
                 if ok { Layout.place(&b, ids: [id], in: target) }
-            case .note:
+            case .note, .card:
                 guard let changed = b.moveBlock(id, before: target) else { return }
                 ok = true
                 if changed { Layout.place(&b, ids: [id], in: b.parentGroup(of: target)?.id) }
@@ -368,6 +368,54 @@ final class BoardModel: Identifiable {
         let visible = CGRect(origin: .zero, size: viewSize).insetBy(dx: 20, dy: 20)
         guard !visible.contains(r) else { return }
         pan = CGSize(width: viewSize.width / 2 - b.center.x * scale, height: viewSize.height / 2 - b.center.y * scale)
+    }
+
+    // MARK: work-notes のカード
+
+    /// JSON 以外のドロップをタブで開く（Workspace が入れる）
+    @ObservationIgnored var openDocuments: (([URL]) -> Bool)?
+
+    @discardableResult
+    func addCard(source: String, centeredAt p: CGPoint) -> String {
+        var card = Block.card(source: source)
+        card.x = (p.x - card.width / 2).rounded()
+        card.y = (p.y - card.height / 2).rounded()
+        let id = insert(card)
+        selection = [id]
+        return id
+    }
+
+    /// カードの件名と高さを task.json に合わせる（変わったときだけ書く）
+    func syncCard(_ id: String, note: WorkNote?) {
+        guard let b = board.block(id), b.isCard, let note else { return }
+        let height = WorkNotes.cardHeight(note, width: b.width)
+        let title = note.title.isEmpty ? b.text : note.title
+        guard abs(b.height - height) > 1 || b.text != title else { return }
+        mutate { b in
+            guard let i = b.index(of: id) else { return }
+            b.blocks[i].height = height
+            b.blocks[i].text = title
+            // 伸びたら囲んでいるグループも広げる（下の要素は押し下げる）
+            if let parent = b.parentGroup(of: id)?.id { Layout.growMakingRoom(&b, group: parent) }
+        }
+    }
+
+    /// キャンバスへのドロップ: task.json のあるフォルダ（か task.json）はカードに、ほかの JSON はタブで開く
+    func handleDrop(_ urls: [URL], at p: CGPoint) -> Bool {
+        let fm = FileManager.default
+        var others: [URL] = []
+        var offset: CGFloat = 0
+        for url in urls {
+            let folder = url.lastPathComponent == "task.json" ? url.deletingLastPathComponent() : url
+            if fm.fileExists(atPath: folder.appendingPathComponent("task.json").path) {
+                addCard(source: folder.path, centeredAt: CGPoint(x: toBoard(p).x + offset, y: toBoard(p).y + offset))
+                offset += 30
+            } else {
+                others.append(url)
+            }
+        }
+        if !others.isEmpty { return openDocuments?(others) ?? false || offset > 0 }
+        return offset > 0
     }
 
     func autoLayout(_ group: String?) {

@@ -6,6 +6,7 @@ Usage:
   fusen show [--json]              図をアウトラインで（apply にそのまま渡せる）
   fusen apply [file|-] [--into g]  アウトラインを反映（作成・更新。省略時は標準入力）
   fusen add <text> [--in p] [--group] [--color c] [--pin] [--at x,y] [--size w,h]
+  fusen add --card <work-notes のフォルダ> [--in g]   task.json 1 つをカードとして置く
   fusen set <ref>... [--text t] [--in g|/] [--color c] [--pin [false]] [--top [false]]
                      [--done [false]] [--label l] [--link 先] [--at x,y] [--size w,h]
   fusen rm <ref>... [--deep]       ブロック・タスク・矢印・リンクを消す
@@ -81,9 +82,21 @@ fusen layout [<group>]
 
 `<ref>` は `show` の `{id=…}` の値か、ノート・グループの名前（同名が複数あるときは ID）。
 
+## work-notes のカード
+
 AI の作業メモは `~/work-notes/YYYY-MM-DD-<slug>`（`WORK_NOTES_DIR` があればその下）に置かれている。
-`work-notes path <slug>` でパスがわかる。作業に対応するノートにはそのフォルダや PR をリンクしておくと、
-本人がクリックで開ける。フォルダに task.json があれば、status・next・記録がノートに出る。
+その `task.json` 1 つがカード 1 枚になる。
+
+```sh
+fusen add --card "$(work-notes path fix-login)" [--in <グループ>]
+```
+
+カードには task.json の title・status・body・todos・next・記録・links が出て、task.json が書き換わる
+たびに追従する。中身を変えるのは work-notes の CLI（`work-notes next/todo/check/body/link/status`）で、
+fusen からは変えない。`show` ではカードが `- card: <フォルダ> "件名"` と、その下の `> status · todos · next`
+の行で出る。アウトラインでも `- card: <フォルダ>` と書けば置ける（矢印は `→` を子に書く）。
+
+既存のノートに要約 1 行を出すだけなら `fusen set <ref> --link <フォルダ>`。
 
 ## デスクトップの付箋（pin）
 

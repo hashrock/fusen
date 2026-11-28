@@ -246,7 +246,7 @@ public struct Board: Codable, Equatable, Sendable {
 
     @discardableResult
     public mutating func addTask(_ text: String, to blockID: String, after taskID: String? = nil, done: Bool = false) -> TaskItem? {
-        guard let i = index(of: blockID), !blocks[i].isGroup else { return nil }
+        guard let i = index(of: blockID), blocks[i].kind == .note else { return nil }
         let task = TaskItem(text: text, done: done)
         if let taskID, let j = blocks[i].tasks.firstIndex(where: { $0.id == taskID }) {
             blocks[i].tasks.insert(task, at: j + 1)
@@ -305,6 +305,8 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
     public var tasks: [TaskItem]
     /// 親グループの ID（nil ならトップレベル）
     public var parent: String?
+    /// カードの読み先（work-notes のフォルダ。~ 可）
+    public var source: String?
 
     public init(
         id: String = makeID(),
@@ -320,7 +322,8 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         links: [BlockLink] = [],
         kind: BlockKind = .note,
         tasks: [TaskItem] = [],
-        parent: String? = nil
+        parent: String? = nil,
+        source: String? = nil
     ) {
         self.id = id
         self.text = text
@@ -336,10 +339,11 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         self.kind = kind
         self.tasks = tasks
         self.parent = parent
+        self.source = source
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, x, y, width, height, color, pinned, alwaysOnTop, stickyFrame, links, kind, tasks, parent
+        case id, text, x, y, width, height, color, pinned, alwaysOnTop, stickyFrame, links, kind, tasks, parent, source
     }
 
     /// 手書きや CLI で書かれた JSONでも読めるよう、欠けたキーはデフォルト値で埋める。
@@ -359,6 +363,7 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         kind = (try? c.decodeIfPresent(BlockKind.self, forKey: .kind)) ?? .note
         tasks = try c.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
         parent = try c.decodeIfPresent(String.self, forKey: .parent)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
     }
 
     /// 新しいノートの大きさ（work-notes の要約やタスクが 1 行に収まる幅）
@@ -369,10 +374,22 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
     public var center: CGPoint { CGPoint(x: x + width / 2, y: y + height / 2) }
     public var area: Double { width * height }
     public var isGroup: Bool { kind == .group }
+    public var isCard: Bool { kind == .card }
+
+    /// work-notes のフォルダからカードを作る（件名と高さは task.json から）
+    public static func card(source: String, parent: String? = nil) -> Block {
+        let src = WorkNotes.cardSource(source)
+        let note = WorkNotes.readNote(folder: src)
+        return Block(text: note?.title ?? (src as NSString).lastPathComponent,
+                     height: WorkNotes.cardHeight(note, width: defaultWidth),
+                     kind: .card, parent: parent, source: src)
+    }
 }
 
 public enum BlockKind: String, Codable, Sendable {
     case note, group
+    /// work-notes の task.json 1 つを表すカード。中身は source のフォルダから読む
+    case card
 }
 
 public struct TaskItem: Codable, Equatable, Identifiable, Sendable {

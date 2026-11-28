@@ -14,6 +14,10 @@ enum ContextMenus {
                 model.selection = [id]
                 model.editingID = id
             }
+        } else if block.isCard {
+            menu.add("context.md を開く") { WorkNoteCardActions.open(block.source) }
+            menu.add("フォルダを開く") { WorkNoteCardActions.open(block.source, contextFirst: false) }
+            menu.add(block.pinned ? "デスクトップから外す" : "デスクトップにピン留め") { model.togglePin(id) }
         } else {
             menu.add("タスクを追加") { model.addTask(to: id) }
             menu.add(block.pinned ? "デスクトップから外す" : "デスクトップにピン留め") { model.togglePin(id) }
@@ -90,6 +94,15 @@ enum ContextMenus {
             model.editingID = id
         }
         menu.add("ここにグループを追加") { model.addGroup(centeredAt: boardPoint) }
+        menu.add("work-notes のカードを置く…") {
+            if let src = WorkNoteCardActions.pickFolder() {
+                if FileManager.default.fileExists(atPath: WorkNotes.taskFile(forFolder: src).path) {
+                    model.addCard(source: src, centeredAt: boardPoint)
+                } else {
+                    NSSound.beep()
+                }
+            }
+        }
         menu.addItem(.separator())
         menu.add("自動レイアウト") { model.autoLayout(nil) }
         menu.add("100% に戻す") { model.resetZoom() }

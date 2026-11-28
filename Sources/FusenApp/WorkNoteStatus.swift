@@ -36,6 +36,13 @@ final class WorkNoteStore {
     /// 読んでいる間に変更が来たもの。読み終わったらもう一度読む
     @ObservationIgnored private var dirty: Set<String> = []
     @ObservationIgnored private var watchers: [String: DirectoryWatcher] = [:]
+    /// task.json そのもの（その場で上書きされるとフォルダには変化が出ないため）
+    @ObservationIgnored private var fileWatchers: [String: FileWatcher] = [:]
+    /// 読めなくなった時刻（書きかけの間は前の表示を残す）と、読み直しを予約済みか
+    @ObservationIgnored private var failingSince: [String: Date] = [:]
+    @ObservationIgnored private var retryScheduled: Set<String> = []
+    /// これより長く読めなければ「読めません」と出す
+    static let partialWriteGrace: TimeInterval = 5
     @ObservationIgnored private var watchCounts: [String: Int] = [:]
 
     static func key(_ target: String) -> String {
@@ -63,7 +70,24 @@ final class WorkNoteStore {
             let result = Self.read(folder: key)
             await MainActor.run {
                 self.inFlight.remove(key)
-                self.entries[key] = result
+                // エージェントが書いている途中で読めなかったら、前の表示のまま少し待って読み直す
+                let since = self.failingSince[key] ?? Date()
+                if case .failed = result, case .loaded? = self.entries[key],
+                   Date().timeIntervalSince(since) < Self.partialWriteGrace {
+                    self.failingSince[key] = since
+                    if !self.retryScheduled.contains(key) {
+                        self.retryScheduled.insert(key)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            self.retryScheduled.remove(key)
+                            self.ensure(key, force: true)
+                        }
+                    }
+                } else {
+                    self.failingSince[key] = nil
+                    if self.entries[key] != result { self.entries[key] = result }
+                }
+                // rename で差し替わると監視していたファイルが変わるので、付け直す
+                self.attachFileWatcher(key)
                 if self.dirty.remove(key) != nil { self.ensure(key, force: true) }
             }
         }
@@ -83,6 +107,7 @@ final class WorkNoteStore {
         if n <= 0 {
             watchCounts[key] = nil
             watchers[key] = nil
+            fileWatchers[key] = nil
         } else {
             watchCounts[key] = n
         }
@@ -98,6 +123,18 @@ final class WorkNoteStore {
     private func attachWatcher(_ key: String) {
         guard watchers[key] == nil, watchCounts[key] != nil else { return }
         watchers[key] = DirectoryWatcher(url: URL(fileURLWithPath: key, isDirectory: true)) { [weak self] in
+            self?.ensure(key, force: true)
+        }
+        attachFileWatcher(key)
+    }
+
+    /// task.json を直接見張る。今のファイル（inode）が監視中のものと違えば付け直す
+    private func attachFileWatcher(_ key: String) {
+        guard watchCounts[key] != nil else { return }
+        let path = WorkNotes.taskFile(forFolder: key).path
+        let inode = (try? FileManager.default.attributesOfItem(atPath: path)[.systemFileNumber]) as? UInt64
+        if let w = fileWatchers[key], w.inode == inode { return }
+        fileWatchers[key] = inode == nil ? nil : FileWatcher(path: path, inode: inode) { [weak self] in
             self?.ensure(key, force: true)
         }
     }
@@ -246,4 +283,24 @@ struct WorkNoteWatch: ViewModifier {
             store.unwatch(target)
         }
     }
+}
+
+/// 1 つのファイルの書き込み・置き換え・削除を知らせる
+final class FileWatcher {
+    let inode: UInt64?
+    private let source: DispatchSourceFileSystemObject
+
+    init?(path: String, inode: UInt64?, onChange: @escaping @MainActor () -> Void) {
+        let fd = open(path, O_EVTONLY)
+        guard fd >= 0 else { return nil }
+        self.inode = inode
+        source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename, .attrib], queue: .main
+        )
+        source.setEventHandler { MainActor.assumeIsolated { onChange() } }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+    }
+
+    deinit { source.cancel() }
 }

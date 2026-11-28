@@ -52,6 +52,7 @@ final class Workspace {
         }
         do {
             let model = try BoardModel(url: url, store: store)
+            model.openDocuments = { [weak self] urls in self?.openDropped(urls) ?? false }
             documents.append(model)
             stickies[model.id] = StickyManager(model: model) { [weak self, weak model] blockID in
                 guard let self, let model else { return }

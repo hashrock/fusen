@@ -18,6 +18,8 @@ public enum Outline {
     public struct Item: Equatable {
         public enum Kind: Equatable {
             case note, group
+            /// work-notes のカード。text は読み先のフォルダ
+            case card
             case task(done: Bool)
             case edge(target: String, label: String?)
             case link(target: String, title: String?)
@@ -30,7 +32,7 @@ public enum Outline {
         public var line: Int
 
         var id: String? { attrs["id"] }
-        var isNode: Bool { kind == .note || kind == .group }
+        var isNode: Bool { kind == .note || kind == .group || kind == .card }
     }
 
     public struct Summary: Equatable, Sendable {
@@ -68,6 +70,32 @@ public enum Outline {
         func render(_ blk: Block, depth: Int) {
             let pad = String(repeating: "  ", count: depth)
             let inner = String(repeating: "  ", count: depth + 1)
+            if blk.isCard, let src = blk.source {
+                // カード: 件名と現状は task.json から（> の行は apply では読まない）
+                let note = WorkNotes.readNote(folder: src)
+                let title = (note?.title).map { $0.isEmpty ? blk.text : $0 } ?? blk.text
+                lines.append(pad + "- card: " + src + " \"" + escape(title).replacingOccurrences(of: "\"", with: "'") + "\"" + attrs([
+                    ("id", blk.id),
+                    ("color", blk.color == .yellow ? nil : blk.color.rawValue),
+                    ("pin", blk.pinned ? "" : nil),
+                    ("top", blk.alwaysOnTop ? "" : nil),
+                ]))
+                if let n = note {
+                    var parts = [n.status.label]
+                    if !n.todos.isEmpty { parts.append("todos \(n.todos.filter(\.done).count)/\(n.todos.count)") }
+                    if !n.next.isEmpty { parts.append("next: " + escape(n.next)) }
+                    lines.append(inner + "> " + parts.joined(separator: " · "))
+                } else {
+                    lines.append(inner + "> task.json を読めません")
+                }
+                for e in b.edges where e.from == blk.id {
+                    let label = e.label.map { " \"\($0)\"" } ?? ""
+                    lines.append(inner + "- → " + targetRef(e.to) + label + attrs([
+                        ("id", e.id), ("from", e.fromSide?.rawValue), ("to", e.toSide?.rawValue),
+                    ]))
+                }
+                return
+            }
             var text = escape(blk.text)
             let ambiguous = !blk.isGroup && (text.hasSuffix("/") || text.hasPrefix("[") || text.hasPrefix("→") || text.hasPrefix("->") || text.hasPrefix("link:"))
             if blk.isGroup { text += "/" }
@@ -188,6 +216,11 @@ public enum Outline {
             guard !target.isEmpty else { throw ToolError("\(line) 行目: 矢印の先がありません") }
             kind = .edge(target: unescape(target), label: label)
             text = ""
+        } else if forced == nil, body.hasPrefix("card:") {
+            let (source, _) = splitQuoted(body.dropFirst(5).trimmingCharacters(in: .whitespaces))
+            guard !source.isEmpty else { throw ToolError("\(line) 行目: card: の後にフォルダを書いてください") }
+            kind = .card
+            text = source
         } else if forced == nil, body.hasPrefix("link:") {
             let (target, title) = splitQuoted(body.dropFirst(5).trimmingCharacters(in: .whitespaces))
             guard !target.isEmpty else { throw ToolError("\(line) 行目: リンク先がありません") }
@@ -230,13 +263,22 @@ public enum Outline {
         func visit(_ items: [Item], parent: String?) throws {
             for item in items {
                 switch item.kind {
-                case .note, .group:
+                case .note, .group, .card:
                     let isGroup = item.kind == .group
+                    let isCard = item.kind == .card
+                    if isCard && !FileManager.default.fileExists(atPath: WorkNotes.taskFile(forFolder: WorkNotes.cardSource(item.text)).path) {
+                        throw ToolError("\(item.line) 行目: \(item.text) に task.json がありません")
+                    }
                     let id: String
                     if let existing = item.id, let i = board.index(of: existing) {
                         id = existing
-                        board.blocks[i].kind = isGroup ? .group : .note
-                        if !item.text.isEmpty && board.blocks[i].text != item.text { board.blocks[i].text = item.text }
+                        if isCard {
+                            board.blocks[i].kind = .card
+                            board.blocks[i].source = WorkNotes.cardSource(item.text)
+                        } else {
+                            board.blocks[i].kind = isGroup ? .group : .note
+                            if !item.text.isEmpty && board.blocks[i].text != item.text { board.blocks[i].text = item.text }
+                        }
                         if let c = try color(item) { board.blocks[i].color = c }
                         if item.attrs["pin"] != nil { board.blocks[i].pinned = true }
                         if item.attrs["top"] != nil { board.blocks[i].alwaysOnTop = true }
@@ -248,8 +290,10 @@ public enum Outline {
                         summary.updated.append(id)
                     } else {
                         if let missing = item.id { throw ToolError("\(item.line) 行目: id=\(missing) が見つかりません（新しく作るなら id を外す）") }
-                        var b = Block(text: item.text, color: try color(item) ?? (isGroup ? .gray : .yellow),
-                                      kind: isGroup ? .group : .note, parent: parent)
+                        var b = isCard
+                            ? Block.card(source: item.text, parent: parent)
+                            : Block(text: item.text, color: isGroup ? .gray : .yellow, kind: isGroup ? .group : .note, parent: parent)
+                        if let c = try color(item) { b.color = c }
                         if isGroup { b.width = Layout.emptyGroup.width; b.height = Layout.emptyGroup.height }
                         b.pinned = item.attrs["pin"] != nil
                         b.alwaysOnTop = item.attrs["top"] != nil
@@ -267,8 +311,8 @@ public enum Outline {
                     for child in item.children where !child.isNode {
                         switch child.kind {
                         case .task(let done):
-                            guard board.block(id)?.isGroup == false else {
-                                throw ToolError("\(child.line) 行目: グループにはタスクを付けられません")
+                            guard board.block(id)?.kind == .note else {
+                                throw ToolError("\(child.line) 行目: タスクはノートにだけ付けられます（カードのやることは work-notes todo で）")
                             }
                             if let tid = child.id, let i = board.index(of: id), let j = board.blocks[i].tasks.firstIndex(where: { $0.id == tid }) {
                                 if !child.text.isEmpty { board.blocks[i].tasks[j].text = child.text }

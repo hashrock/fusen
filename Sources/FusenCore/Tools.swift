@@ -118,6 +118,31 @@ public enum Tools {
             return summary.description + (summary.created.isEmpty ? "" : "\nnew: " + summary.created.joined(separator: " "))
 
         case "add":
+            if let src = a.string("card") {
+                // work-notes のフォルダをカードとして置く
+                let at = try a.pair("at")
+                return try store.update(a.board) { b -> String in
+                    let parent = try a.string("in").map { try b.resolveBlock($0) }
+                    if let p = parent, b.block(p)?.isGroup != true { throw ToolError("カードはグループの中かトップレベルに置けます") }
+                    guard FileManager.default.fileExists(atPath: WorkNotes.taskFile(forFolder: WorkNotes.cardSource(src)).path) else {
+                        throw ToolError("\(src) に task.json がありません（work-notes path <slug> でフォルダを確かめる）")
+                    }
+                    var card = Block.card(source: src, parent: parent)
+                    if let c = try a.color() { card.color = c }
+                    if let (x, y) = at {
+                        card.x = x; card.y = y
+                        b.blocks.append(card)
+                    } else if parent == nil {
+                        let pos = b.nextFreePosition()
+                        card.x = pos.x; card.y = pos.y
+                        b.blocks.append(card)
+                    } else {
+                        b.blocks.append(card)
+                        Layout.place(&b, ids: [card.id], in: parent)
+                    }
+                    return "added card \(card.id)"
+                }
+            }
             let text = a.string("text") ?? ""
             let asGroup = try a.bool("group") ?? false
             let color = try a.color()

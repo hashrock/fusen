@@ -111,7 +111,15 @@ struct BlockView: View {
         .help("ドラッグで移動")
     }
 
-    private var noteContent: some View {
+    @ViewBuilder private var noteContent: some View {
+        if block.isCard {
+            WorkNoteCardContent(model: model, block: block, scale: z)
+        } else {
+            plainNoteContent
+        }
+    }
+
+    private var plainNoteContent: some View {
         VStack(alignment: .leading, spacing: 6 * z) {
             titleField(placeholder: "ダブルクリックで編集")
             if !block.tasks.isEmpty {
@@ -155,6 +163,11 @@ struct BlockView: View {
 
     /// ノート: 本文を編集。グループ: タイトル部分なら名前を編集、それ以外ならそこにノートを追加。
     private func doubleClick(at loc: CGPoint) {
+        // カードは fusen からは書き換えない。context.md（なければフォルダ）を開く
+        if block.isCard {
+            WorkNoteCardActions.open(block.source)
+            return
+        }
         if block.isGroup && loc.y - viewFrame.minY > titleBand {
             let id = model.addBlock(centeredAt: model.toBoard(loc))
             // 同じクリックでこのグループの選択（simultaneousGesture）も走るので、その後に選択・編集する

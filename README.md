@@ -6,7 +6,7 @@
 
 ## ダウンロード
 
-**[Fusen 0.4.0 をダウンロード](https://github.com/hashrock/fusen/releases/download/v0.4.0/Fusen-0.4.0.zip)**
+**[Fusen 0.5.0 をダウンロード](https://github.com/hashrock/fusen/releases/download/v0.5.0/Fusen-0.5.0.zip)**
 （[リリース一覧](https://github.com/hashrock/fusen/releases/latest)）
 
 展開して `Fusen.app` をアプリケーションフォルダへ。Developer ID 署名と公証済み。
@@ -20,7 +20,7 @@
 - **自動レイアウト**: グループの中を整列し、矢印は左→右に流す
 - **タスク**: ノートにチェックリストを持たせる
 - **紐付け**: GitHub の Issue / PR（状態を色で表示）、ローカルフォルダ、herdr のターミナル、URL
-- **work-notes**: [work-notes](https://github.com/hashrock/work-notes) のフォルダをリンクすると、`task.json` の status・next・記録がノートに出る
+- **work-notes のカード**: [work-notes](https://github.com/hashrock/work-notes) の `task.json` 1 つがカード 1 枚になる。フォルダをボードにドロップするか `fusen add --card <フォルダ>` で置くと、件名・status・本文・やること・next・記録・リンクが出て、エージェントが書き換えるたびに追従する
 - **デスクトップの付箋**: ノートをピン留めすると、デスクトップに出たままになる（全デスクトップ・最前面も可）
 - **複数の図をタブで**: 図は 1 つの JSON ファイル。⌘T 新規、⌘O で開く、ドロップでも開ける
 - **CLI**: `fusen` コマンドで図を読み書き。`fusen --skill` がエージェント向けの使い方を出す
@@ -57,6 +57,7 @@ fusen ls                                  # 図の一覧と、アプリで開い
 fusen show                                # アウトライン（apply にそのまま渡せる）
 fusen apply < outline.md                  # アウトラインで作成・更新（座標は自動）
 fusen add "キャッシュ" --in バックエンド     # --in がノートならタスクになる
+fusen add --card ~/work-notes/2026-11-28-fix-login   # work-notes の件をカードとして置く
 fusen set 認証 --done                      # ブロック・タスク・矢印・リンクどれでも
 fusen rm <ref>... [--deep]
 fusen connect Web API --label 呼ぶ

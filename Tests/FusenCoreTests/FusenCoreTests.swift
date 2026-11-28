@@ -259,3 +259,39 @@ import Testing
     try Outline.apply(try Outline.parse("- n {id=\(n)}\n  - link: \(withTask.path)"), to: &board)
     #expect(board.block(n)!.height == h0 + Board.workNoteRowHeight)
 }
+
+@Test func workNoteCard() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wn-card-\(UUID().uuidString)/2026-11-28-fix")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+    let json = #"{"title":"直す","status":"active","next":"PR","body":"本文","todos":[{"text":"a","done":true},{"text":"b"}],"links":["o/r#1",""],"records":[],"extra":1}"#
+    try Data(json.utf8).write(to: dir.appendingPathComponent("task.json"))
+
+    let note = try #require(WorkNotes.readNote(folder: dir.path))
+    #expect(note.body == "本文")
+    #expect(note.todos == [.init(text: "a", done: true), .init(text: "b", done: false)])
+    #expect(note.links == ["o/r#1"])
+    // やることが増えると高い
+    var more = note
+    more.todos.append(.init(text: "c", done: false))
+    #expect(WorkNotes.cardHeight(more, width: 240) > WorkNotes.cardHeight(note, width: 240))
+    // task.json のパスを渡してもフォルダになる
+    #expect(WorkNotes.cardSource(dir.appendingPathComponent("task.json").path) == WorkNotes.cardSource(dir.path))
+
+    // アウトラインで置ける・往復しても変わらない・タスクは付かない
+    var board = Board(id: "t", name: "t")
+    try Outline.apply(try Outline.parse("- G/\n  - card: \(dir.path)\n    - → x\n  - x"), to: &board)
+    let card = try #require(board.blocks.first { $0.isCard })
+    #expect(card.text == "直す")
+    #expect(board.parentGroup(of: card.id)?.text == "G")
+    #expect(board.edges.count == 1)
+    let rendered = Outline.render(board)
+    #expect(rendered.contains("- card: "))
+    #expect(rendered.contains("> active · todos 1/2 · next: PR"))
+    let before = board
+    try Outline.apply(try Outline.parse(rendered), to: &board)
+    #expect(board == before)
+    let t0 = board.addTask("x", to: card.id)
+    #expect(t0 == nil)
+    #expect(throws: ToolError.self) { try Outline.apply(try Outline.parse("- card: /nonexistent/dir"), to: &board) }
+}

@@ -153,7 +153,12 @@ struct StickyView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        if let block = model.board.block(blockID) {
+        if let block = model.board.block(blockID), block.isCard {
+            WorkNoteCardContent(model: model, block: block)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(block.color.fill.ignoresSafeArea())
+                .environment(\.colorScheme, .light)
+        } else if let block = model.board.block(blockID) {
             VStack(alignment: .leading, spacing: 8) {
                 // クリックしてそのまま書ける。打つたびにボードへ反映する
                 ZStack(alignment: .topLeading) {

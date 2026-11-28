@@ -11,7 +11,7 @@ struct OutlineSidebar: View {
     @State private var dropTarget: String?
 
     struct Row: Identifiable {
-        enum Kind { case group, note, task }
+        enum Kind { case group, note, task, card }
         let id: String
         let kind: Kind
         let depth: Int
@@ -30,10 +30,15 @@ struct OutlineSidebar: View {
         func add(_ b: Block, depth: Int) {
             let kids = board.children(of: b.id)
             let hasChildren = !kids.isEmpty || !b.tasks.isEmpty
+            let note = b.isCard ? b.source.flatMap { WorkNoteStore.shared.note(for: $0) } : nil
+            let progress: String? = b.isCard
+                ? note.flatMap { $0.todos.isEmpty ? $0.status.label : "\($0.todos.filter(\.done).count)/\($0.todos.count)" }
+                : (b.tasks.isEmpty ? nil : "\(b.tasks.filter(\.done).count)/\(b.tasks.count)")
             result.append(Row(
-                id: b.id, kind: b.isGroup ? .group : .note, depth: depth, title: b.text,
-                hasChildren: hasChildren, owner: nil, done: false, color: b.color,
-                progress: b.tasks.isEmpty ? nil : "\(b.tasks.filter(\.done).count)/\(b.tasks.count)"
+                id: b.id, kind: b.isGroup ? .group : (b.isCard ? .card : .note), depth: depth,
+                title: note.map { $0.title.isEmpty ? b.text : $0.title } ?? b.text,
+                hasChildren: hasChildren, owner: nil, done: note?.status.isClosed ?? false, color: b.color,
+                progress: progress
             ))
             guard !collapsed.contains(b.id) else { return }
             for t in b.tasks {
@@ -190,6 +195,9 @@ struct OutlineRow: View {
                 .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.black.opacity(0.15)))
                 .frame(width: 11, height: 11)
                 .frame(width: 14)
+        case .card:
+            Image(systemName: "doc.text").foregroundStyle(row.color.strokeColor)
+                .frame(width: 14)
         case .task:
             Button {
                 if let owner = row.owner { model.toggleTask(row.id, in: owner) }
@@ -210,6 +218,8 @@ struct OutlineRow: View {
         case .group:
             Button("中にノートを追加") { model.addNote(in: row.id) }
             Button("中身を自動レイアウト") { model.autoLayout(row.id) }
+        case .card:
+            Button("context.md を開く") { WorkNoteCardActions.open(model.board.block(row.id)?.source) }
         case .task:
             EmptyView()
         }
