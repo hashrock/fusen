@@ -190,3 +190,39 @@ import Testing
     let outer = try board.resolveBlock("外")
     #expect(board.block(outer)!.frame.contains(board.block(below)!.frame))
 }
+
+@Test func workNoteParse() throws {
+    let json = """
+    {"title":"t","status":"done","next":"PR を待つ","extra":{"x":1},
+     "records":[{"at":"2026-11-28T10:00:00+09:00","what":"test","text":"a"},
+                {"at":"2026-11-28T09:00:00+09:00","what":"review","text":"b"},
+                {"at":"2026-11-28T11:00:00+09:00","what":"test","text":"c"},
+                {"at":"2026-11-28T12:00:00+09:00","what":"bench","text":"d"},
+                {"at":"2026-11-28T13:00:00+09:00","what":"understood","text":"e","by":"me"},
+                {"text":"what が無いものは捨てる"}, 3]}
+    """
+    let n = try WorkNote.parse(Data(json.utf8))
+    #expect(n.title == "t")
+    #expect(n.status == .done && n.status.isClosed)
+    #expect(n.next == "PR を待つ")
+    #expect(n.records.count == 5)
+    let badges = n.badges
+    #expect(badges.map(\.what) == ["review", "test", "understood", "bench"])
+    #expect(badges[1].count == 2 && badges[1].latest.text == "c")
+
+    // 欠けた項目・型違いは空として読む
+    let empty = try WorkNote.parse(Data(#"{"status":3,"records":null}"#.utf8))
+    #expect(empty == WorkNote())
+    #expect(WorkNote.Status("dropped").isClosed)
+    #expect(!WorkNote.Status("active").isClosed)
+    #expect(throws: (any Error).self) { try WorkNote.parse(Data("[]".utf8)) }
+    #expect(throws: (any Error).self) { try WorkNote.parse(Data("{".utf8)) }
+}
+
+@Test func workNotesRootDirectory() {
+    let home = URL(fileURLWithPath: "/Users/x", isDirectory: true)
+    #expect(WorkNotes.rootDirectory(environment: [:], home: home).path == "/Users/x/work-notes")
+    #expect(WorkNotes.rootDirectory(environment: ["WORK_NOTES_DIR": ""], home: home).path == "/Users/x/work-notes")
+    #expect(WorkNotes.rootDirectory(environment: ["WORK_NOTES_DIR": "/tmp/wn"], home: home).path == "/tmp/wn")
+    #expect(WorkNotes.taskFile(forFolder: "/a/2026-11-28-x").path == "/a/2026-11-28-x/task.json")
+}

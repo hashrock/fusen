@@ -76,9 +76,9 @@ enum LinkActions {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "紐付け"
-        let worknotes = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("worknotes")
-        if FileManager.default.fileExists(atPath: worknotes.path) {
-            panel.directoryURL = worknotes
+        let workNotes = WorkNotes.rootDirectory()
+        if FileManager.default.fileExists(atPath: workNotes.path) {
+            panel.directoryURL = workNotes
         }
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         return (url.path as NSString).abbreviatingWithTildeInPath

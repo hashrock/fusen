@@ -73,7 +73,7 @@ fusen add "テストを書く" --in API              # API のタスク
 fusen set <ref> --done                         # タスクを完了（--done false で戻す）
 fusen set <ref> --text "新しい名前" --color green
 fusen set <ref> <ref> --in フロント            # 別のグループへ移す（トップレベルへは --in /）
-fusen set <ref> --link ~/worknotes/<pj>        # リンクを追加
+fusen set <ref> --link ~/work-notes/<dir>      # リンクを追加
 fusen connect Web API --label "呼ぶ"           # 矢印（同じ向きがあればラベル更新）
 fusen rm <ref>...                              # 何でも消せる。グループは中身を残す（--deep で中身ごと）
 fusen layout [<group>]
@@ -81,8 +81,9 @@ fusen layout [<group>]
 
 `<ref>` は `show` の `{id=…}` の値か、ノート・グループの名前（同名が複数あるときは ID）。
 
-AI の作業メモは `~/worknotes/<pj>` に置かれている。作業に対応するノートにはそのフォルダや PR を
-リンクしておくと、本人がクリックで開ける。
+AI の作業メモは `~/work-notes/YYYY-MM-DD-<slug>`（`WORK_NOTES_DIR` があればその下）に置かれている。
+`work-notes path <slug>` でパスがわかる。作業に対応するノートにはそのフォルダや PR をリンクしておくと、
+本人がクリックで開ける。フォルダに task.json があれば、status・next・記録がノートに出る。
 
 ## デスクトップの付箋（pin）
 

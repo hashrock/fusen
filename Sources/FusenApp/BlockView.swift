@@ -118,6 +118,7 @@ struct BlockView: View {
                 }
             }
             Spacer(minLength: 0)
+            WorkNoteSummaries(links: block.links, scale: z)
             LinkChips(links: block.links, scale: z)
         }
         .font(.system(size: 13 * z))
@@ -306,6 +307,11 @@ struct LinkChip: View {
         return nil
     }
 
+    /// フォルダリンク先の task.json（work-notes）
+    private var workNote: WorkNote? {
+        link.kind == .folder ? WorkNoteStore.shared.note(for: link.target) : nil
+    }
+
     var body: some View {
         Button { LinkActions.open(link) } label: {
             Label(link.displayName, systemImage: status?.symbol ?? link.kind.symbol)
@@ -316,9 +322,11 @@ struct LinkChip: View {
                 .padding(.vertical, 2 * scale)
                 .background(Capsule().fill(status.map { $0.color.opacity(0.16) } ?? Color.black.opacity(0.08)))
                 .foregroundStyle(status?.color ?? Color.black.opacity(0.75))
+                .opacity(workNote?.status.isClosed == true ? 0.45 : 1)
         }
         .buttonStyle(.plain)
         .help(helpText)
+        .modifier(WorkNoteWatch(target: link.kind == .folder ? link.target : nil))
         .task(id: link.target) {
             // 表示中は定期的に状態を確認する（実際の取得は GitHubStatusStore.maxAge ごと）
             guard let ref else { return }
@@ -339,6 +347,12 @@ struct LinkChip: View {
             case .failed(let msg, _)?: return "状態を取得できませんでした: \(msg)\n\(link.target)"
             case nil: return link.target
             }
+        case .folder:
+            guard let n = workNote else { return link.target }
+            var lines = [n.title.isEmpty ? link.displayName : n.title, "status: \(n.status.label)"]
+            if !n.next.isEmpty { lines.append("next: \(n.next)") }
+            lines.append(link.target)
+            return lines.joined(separator: "\n")
         default:
             return link.target
         }

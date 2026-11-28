@@ -495,7 +495,7 @@ public struct BlockLink: Codable, Equatable, Identifiable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         /// GitHub Issue / PR（URL または owner/repo#123）
         case github
-        /// ローカルフォルダ（~/worknotes/{pj} など）
+        /// ローカルフォルダ（~/work-notes/YYYY-MM-DD-<slug> など）
         case folder
         /// herdr のターミナル
         case herdr

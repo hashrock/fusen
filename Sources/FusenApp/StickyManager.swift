@@ -150,6 +150,7 @@ struct StickyView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                WorkNoteSummaries(links: block.links)
                 LinkChips(links: block.links)
             }
             .font(.system(size: 14))
