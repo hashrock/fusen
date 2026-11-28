@@ -197,7 +197,7 @@ final class BoardModel: Identifiable {
     /// 置いた位置にあるグループの子として追加する
     @discardableResult
     func addBlock(centeredAt p: CGPoint, text: String = "") -> String {
-        insert(Block(text: text, x: (p.x - 80).rounded(), y: (p.y - 50).rounded()))
+        insert(Block(text: text, x: (p.x - Block.defaultWidth / 2).rounded(), y: (p.y - Block.defaultHeight / 2).rounded()))
     }
 
     @discardableResult

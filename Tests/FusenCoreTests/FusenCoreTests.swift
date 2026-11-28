@@ -15,7 +15,7 @@ import Testing
     let board = try BoardStore.decode(Data(json.utf8))
     #expect(board.name == "t")
     #expect(board.blocks[0].color == .yellow)
-    #expect(board.blocks[0].width == 160)
+    #expect(board.blocks[0].width == Block.defaultWidth)
 }
 
 @Test func removeBlockRemovesEdges() {

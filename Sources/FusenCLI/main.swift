@@ -1,7 +1,7 @@
 import Foundation
 import FusenCore
 
-let fusenVersion = "0.3.0"
+let fusenVersion = "0.3.1"
 let store = BoardStore()
 
 func fail(_ message: String) -> Never {

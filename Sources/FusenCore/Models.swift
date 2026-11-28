@@ -311,8 +311,8 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         text: String = "",
         x: Double = 0,
         y: Double = 0,
-        width: Double = 160,
-        height: Double = 100,
+        width: Double = Block.defaultWidth,
+        height: Double = Block.defaultHeight,
         color: BlockColor = .yellow,
         pinned: Bool = false,
         alwaysOnTop: Bool = false,
@@ -349,8 +349,8 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         x = try c.decodeIfPresent(Double.self, forKey: .x) ?? 0
         y = try c.decodeIfPresent(Double.self, forKey: .y) ?? 0
-        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 160
-        height = try c.decodeIfPresent(Double.self, forKey: .height) ?? 100
+        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? Block.defaultWidth
+        height = try c.decodeIfPresent(Double.self, forKey: .height) ?? Block.defaultHeight
         color = (try? c.decodeIfPresent(BlockColor.self, forKey: .color)) ?? .yellow
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? false
@@ -360,6 +360,10 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         tasks = try c.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
         parent = try c.decodeIfPresent(String.self, forKey: .parent)
     }
+
+    /// 新しいノートの大きさ（work-notes の要約やタスクが 1 行に収まる幅）
+    public static let defaultWidth = 240.0
+    public static let defaultHeight = 120.0
 
     public var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
     public var center: CGPoint { CGPoint(x: x + width / 2, y: y + height / 2) }
