@@ -9,7 +9,15 @@ enum ContextMenus {
         let menu = NSMenu()
         let id = block.id
 
-        menu.add(block.pinned ? "デスクトップから外す" : "デスクトップにピン留め") { model.togglePin(id) }
+        if block.isGroup {
+            menu.add("グループ名を編集") {
+                model.selection = [id]
+                model.editingID = id
+            }
+        } else {
+            menu.add("タスクを追加") { model.addTask(to: id) }
+            menu.add(block.pinned ? "デスクトップから外す" : "デスクトップにピン留め") { model.togglePin(id) }
+        }
         if block.pinned {
             menu.add("常に最前面に表示", checked: block.alwaysOnTop) {
                 model.updateBlock(id) { $0.alwaysOnTop.toggle() }
@@ -55,9 +63,19 @@ enum ContextMenus {
         }
         menu.addItem(.separator())
 
-        // 複数選択中にその一つを右クリックしたら、選択中のものをまとめて消す
+        // 複数選択中にその一つを右クリックしたら、選択中のものをまとめて扱う
         let targets = model.selection.contains(id) ? model.selection : [id]
-        menu.add(targets.count > 1 ? "選択中の \(targets.count) 個を削除" : "削除") { model.delete(targets) }
+        menu.add(targets.count > 1 ? "選択中の \(targets.count) 個をグループ化" : "グループで囲む") {
+            model.selection = targets
+            model.groupSelection()
+        }
+        menu.addItem(.separator())
+        if block.isGroup && targets.count == 1 {
+            menu.add("グループを解除（中身は残す）") { model.delete([id]) }
+            menu.add("グループと中身を削除") { model.deleteGroupWithMembers(id) }
+        } else {
+            menu.add(targets.count > 1 ? "選択中の \(targets.count) 個を削除" : "削除") { model.delete(targets) }
+        }
         return menu
     }
 
@@ -67,6 +85,13 @@ enum ContextMenus {
             let id = model.addBlock(centeredAt: boardPoint)
             model.selection = [id]
             model.editingID = id
+        }
+        menu.add("ここにグループを追加") {
+            let g = Block(text: "グループ", x: (boardPoint.x - 160).rounded(), y: (boardPoint.y - 120).rounded(),
+                          width: 320, height: 240, color: .gray, kind: .group)
+            model.mutate { $0.blocks.insert(g, at: 0) }
+            model.selection = [g.id]
+            model.editingID = g.id
         }
         menu.addItem(.separator())
         menu.add("100% に戻す") { model.resetZoom() }

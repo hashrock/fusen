@@ -25,7 +25,7 @@ public struct Board: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
         blocks = try c.decodeIfPresent([Block].self, forKey: .blocks) ?? []
         edges = try c.decodeIfPresent([Edge].self, forKey: .edges) ?? []
@@ -62,10 +62,71 @@ public struct Board: Codable, Equatable, Sendable {
         return edge
     }
 
-    /// 座標指定なしで追加するときの置き場所（最後のブロックの右隣）。
+    /// 座標指定なしで追加するときの置き場所（最後のノートの右隣）。
     public func nextFreePosition() -> (x: Double, y: Double) {
-        guard let last = blocks.last else { return (80, 80) }
+        guard let last = blocks.last(where: { !$0.isGroup }) ?? blocks.last else { return (80, 80) }
         return (last.x + last.width + 40, last.y)
+    }
+
+    // MARK: グループ（包含関係）
+    // 所属は位置で決まる: 中心がグループの枠内にあり、グループより小さい要素がそのグループに含まれる。
+
+    /// id の要素を直接含む一番小さいグループ
+    public func parentGroup(of id: String) -> Block? {
+        guard let b = block(id) else { return nil }
+        return blocks
+            .filter { $0.isGroup && $0.id != id && $0.area > b.area && $0.frame.contains(b.center) }
+            .min { $0.area < $1.area }
+    }
+
+    /// グループに含まれる要素（入れ子のグループの中身も含む）
+    public func members(of groupID: String) -> [Block] {
+        guard let g = block(groupID), g.isGroup else { return [] }
+        return blocks.filter { $0.id != groupID && $0.area < g.area && g.frame.contains($0.center) }
+    }
+
+    /// 直下の子（groupID が nil ならどのグループにも入っていない要素）
+    public func children(of groupID: String?) -> [Block] {
+        blocks.filter { parentGroup(of: $0.id)?.id == groupID }
+    }
+
+    /// ids の要素を囲むグループを作る
+    @discardableResult
+    public mutating func group(_ ids: [String], title: String, color: BlockColor = .gray, padding: Double = 24) -> Block? {
+        let targets = blocks.filter { ids.contains($0.id) }
+        guard let first = targets.first else { return nil }
+        let bounds = targets.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+        let titleBand = 28.0
+        let g = Block(text: title,
+                      x: bounds.minX - padding, y: bounds.minY - padding - titleBand,
+                      width: bounds.width + padding * 2, height: bounds.height + padding * 2 + titleBand,
+                      color: color, kind: .group)
+        blocks.insert(g, at: 0)
+        return g
+    }
+
+    // MARK: タスク
+
+    /// タスク1行ぶんの高さ。追加・削除でノートの高さを増減する
+    public static let taskRowHeight = 22.0
+
+    @discardableResult
+    public mutating func addTask(_ text: String, to blockID: String, after taskID: String? = nil, done: Bool = false) -> TaskItem? {
+        guard let i = index(of: blockID), !blocks[i].isGroup else { return nil }
+        let task = TaskItem(text: text, done: done)
+        if let taskID, let j = blocks[i].tasks.firstIndex(where: { $0.id == taskID }) {
+            blocks[i].tasks.insert(task, at: j + 1)
+        } else {
+            blocks[i].tasks.append(task)
+        }
+        blocks[i].height += Self.taskRowHeight
+        return task
+    }
+
+    public mutating func removeTask(_ taskID: String, from blockID: String) {
+        guard let i = index(of: blockID), blocks[i].tasks.contains(where: { $0.id == taskID }) else { return }
+        blocks[i].tasks.removeAll { $0.id == taskID }
+        blocks[i].height = max(60, blocks[i].height - Self.taskRowHeight)
     }
 }
 
@@ -105,6 +166,9 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
     /// デスクトップ上の付箋ウィンドウの位置（スクリーン座標）
     public var stickyFrame: Rect?
     public var links: [BlockLink]
+    /// note: 付箋 / group: 中に置いた要素を囲む枠（text はタイトル）
+    public var kind: BlockKind
+    public var tasks: [TaskItem]
 
     public init(
         id: String = makeID(),
@@ -117,7 +181,9 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         pinned: Bool = false,
         alwaysOnTop: Bool = false,
         stickyFrame: Rect? = nil,
-        links: [BlockLink] = []
+        links: [BlockLink] = [],
+        kind: BlockKind = .note,
+        tasks: [TaskItem] = []
     ) {
         self.id = id
         self.text = text
@@ -130,10 +196,12 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         self.alwaysOnTop = alwaysOnTop
         self.stickyFrame = stickyFrame
         self.links = links
+        self.kind = kind
+        self.tasks = tasks
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, x, y, width, height, color, pinned, alwaysOnTop, stickyFrame, links
+        case id, text, x, y, width, height, color, pinned, alwaysOnTop, stickyFrame, links, kind, tasks
     }
 
     /// 手書きやMCPで書かれたJSONでも読めるよう、欠けたキーはデフォルト値で埋める。
@@ -150,6 +218,38 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? false
         stickyFrame = try c.decodeIfPresent(Rect.self, forKey: .stickyFrame)
         links = try c.decodeIfPresent([BlockLink].self, forKey: .links) ?? []
+        kind = (try? c.decodeIfPresent(BlockKind.self, forKey: .kind)) ?? .note
+        tasks = try c.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
+    }
+
+    public var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    public var center: CGPoint { CGPoint(x: x + width / 2, y: y + height / 2) }
+    public var area: Double { width * height }
+    public var isGroup: Bool { kind == .group }
+}
+
+public enum BlockKind: String, Codable, Sendable {
+    case note, group
+}
+
+public struct TaskItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var text: String
+    public var done: Bool
+
+    public init(id: String = makeID(), text: String, done: Bool = false) {
+        self.id = id
+        self.text = text
+        self.done = done
+    }
+
+    enum CodingKeys: String, CodingKey { case id, text, done }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? makeID()
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        done = try c.decodeIfPresent(Bool.self, forKey: .done) ?? false
     }
 }
 

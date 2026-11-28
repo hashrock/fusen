@@ -46,6 +46,59 @@ public struct BoardStore: Sendable {
         if !ok { throw BoardStoreError.invalidBoardID(id) }
     }
 
+    /// ボードの指定（ID またはファイルパス）をファイルの場所に変換する。
+    /// "/" を含むか ".json" で終わればパス（~ と相対パス可）、それ以外は boards ディレクトリのID。
+    public func url(for ref: String) throws -> URL {
+        if ref.contains("/") || ref.hasSuffix(".json") {
+            return URL(fileURLWithPath: (ref as NSString).expandingTildeInPath).standardizedFileURL
+        }
+        try Self.validate(ref)
+        return fileURL(for: ref)
+    }
+
+    public func load(at url: URL) throws -> Board {
+        var board = try Self.decode(Data(contentsOf: url))
+        if board.id.isEmpty { board.id = url.deletingPathExtension().lastPathComponent }
+        return board
+    }
+
+    public func loadOrCreate(at url: URL, name: String? = nil) throws -> Board {
+        if FileManager.default.fileExists(atPath: url.path) { return try load(at: url) }
+        let stem = url.deletingPathExtension().lastPathComponent
+        let board = Board(id: stem, name: name ?? stem)
+        try save(board, to: url)
+        return board
+    }
+
+    @discardableResult
+    public func save(_ board: Board, to url: URL) throws -> Data {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try Self.encode(board)
+        try data.write(to: url, options: .atomic)
+        return data
+    }
+
+    /// アプリで開いているドキュメントの一覧（アプリが書き出す）
+    public var openDocumentsFile: URL { root.appendingPathComponent("open.json") }
+
+    public struct OpenDocument: Codable, Sendable {
+        public var path: String
+        public var name: String
+        public init(path: String, name: String) { self.path = path; self.name = name }
+    }
+
+    public func openDocuments() -> [OpenDocument] {
+        guard let data = try? Data(contentsOf: openDocumentsFile) else { return [] }
+        return (try? JSONDecoder().decode([OpenDocument].self, from: data)) ?? []
+    }
+
+    public func writeOpenDocuments(_ docs: [OpenDocument]) {
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        try? encoder.encode(docs).write(to: openDocumentsFile, options: .atomic)
+    }
+
     public func listBoardIDs() -> [String] {
         let files = (try? FileManager.default.contentsOfDirectory(at: boardsDirectory, includingPropertiesForKeys: nil)) ?? []
         return files
@@ -79,12 +132,13 @@ public struct BoardStore: Sendable {
         return data
     }
 
-    /// 読み込み → 変更 → 保存。
+    /// 読み込み → 変更 → 保存。ref はボードID またはファイルパス。
     @discardableResult
-    public func update<T>(_ id: String, _ body: (inout Board) throws -> T) throws -> T {
-        var board = try loadOrCreate(id)
+    public func update<T>(_ ref: String, _ body: (inout Board) throws -> T) throws -> T {
+        let url = try url(for: ref)
+        var board = try loadOrCreate(at: url)
         let result = try body(&board)
-        try save(board)
+        try save(board, to: url)
         return result
     }
 

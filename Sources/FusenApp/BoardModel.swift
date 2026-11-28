@@ -2,18 +2,24 @@ import Foundation
 import FusenCore
 import Observation
 
-/// 1枚のボードの状態。変更は少し遅らせてJSONに保存し、外部（MCP）からの書き込みは監視して取り込む。
+/// 1つの図（JSON ファイル1つ）の状態。変更は少し遅らせて保存し、外部（CLI / MCP）からの書き込みは監視して取り込む。
 @MainActor
 @Observable
-final class BoardModel {
+final class BoardModel: Identifiable {
     struct LinkPrompt: Equatable {
         let blockID: String
         let kind: BlockLink.Kind
     }
 
+    /// ファイルの場所
+    nonisolated let url: URL
+    nonisolated var id: String { url.path }
+
     private(set) var board: Board
     var selection: Set<String> = []
     var editingID: String?
+    /// 編集中のタスク
+    var editingTaskID: String?
     var linkPrompt: LinkPrompt?
 
     // MARK: ビューポート（保存しない表示状態）。ビュー座標 = ボード座標 × zoom + pan
@@ -56,10 +62,26 @@ final class BoardModel {
         pan = CGSize(width: pan.width + dx, height: pan.height + dy)
     }
 
+    // MARK: 描画順・当たり判定
+
+    /// 背面から描くグループ（大きいものほど奥）
+    var groupsBackToFront: [Block] {
+        board.blocks.filter(\.isGroup).sorted { $0.area > $1.area }
+    }
+
+    var notes: [Block] {
+        board.blocks.filter { !$0.isGroup }
+    }
+
+    /// 手前から順に当たり判定する候補（ノート → 小さいグループ → 大きいグループ）
+    private var hitOrder: [Block] {
+        notes.reversed() + groupsBackToFront.reversed()
+    }
+
     /// ビュー座標 p にある一番手前のブロック
     func block(atView p: CGPoint) -> Block? {
         let b = toBoard(p)
-        return board.blocks.last { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).contains(b) }
+        return hitOrder.first { $0.frame.contains(b) }
     }
 
     /// 右クリック時など: そのブロックが未選択なら選択する
@@ -68,6 +90,16 @@ final class BoardModel {
         if editingID != blk.id { editingID = nil }
         if !selection.contains(blk.id) { selection = [blk.id] }
     }
+
+    /// 接続ドラッグ中、ビュー座標 p の下（少し外側まで含む）にあるブロックと、入る辺
+    func portTarget(atView p: CGPoint, excluding id: String) -> (block: Block, side: Side)? {
+        let margin: CGFloat = 16
+        guard let blk = hitOrder.first(where: {
+            $0.id != id && toView($0.frame).insetBy(dx: -margin, dy: -margin).contains(p)
+        }) else { return nil }
+        return (blk, Side.nearestEdge(of: toView(blk.frame), to: p))
+    }
+
     /// ボードが変わるたびに呼ばれる（付箋ウィンドウの同期用）
     @ObservationIgnored var onBoardChanged: ((Board) -> Void)?
 
@@ -76,17 +108,13 @@ final class BoardModel {
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var watcher: DirectoryWatcher?
 
-    init(boardID: String = "default", store: BoardStore = BoardStore()) {
+    /// ファイルを開く（なければ作る）。読めない JSON なら throw する。
+    init(url: URL, store: BoardStore = BoardStore()) throws {
+        self.url = url.standardizedFileURL
         self.store = store
-        do {
-            board = try store.loadOrCreate(boardID, name: "Default")
-        } catch {
-            NSLog("Fusen: failed to load board \(boardID): \(error)")
-            board = Board(id: boardID, name: "Default")
-        }
-        lastWritten = try? Data(contentsOf: store.fileURL(for: boardID))
-        try? store.ensureDirectories()
-        watcher = DirectoryWatcher(url: store.boardsDirectory) { [weak self] in
+        board = try store.loadOrCreate(at: self.url)
+        lastWritten = try? Data(contentsOf: self.url)
+        watcher = DirectoryWatcher(url: self.url.deletingLastPathComponent()) { [weak self] in
             self?.reloadIfChangedExternally()
         }
     }
@@ -106,6 +134,12 @@ final class BoardModel {
         mutate { b in
             if let i = b.index(of: id) { body(&b.blocks[i]) }
         }
+    }
+
+    func rename(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        mutate { $0.name = n }
     }
 
     @discardableResult
@@ -128,21 +162,103 @@ final class BoardModel {
     }
 
     func deleteSelection() {
-        guard editingID == nil, !selection.isEmpty else { return }
+        guard editingID == nil, editingTaskID == nil, !selection.isEmpty else { return }
         delete(selection)
     }
 
-    func connect(_ from: String, _ to: String, fromSide: Side? = nil, toSide: Side? = nil) {
-        mutate { _ = $0.connect(from, to, fromSide: fromSide, toSide: toSide) }
+    /// 移動の開始: 動かす要素と開始位置。選択中のものを掴んだら選択全体、グループなら中身も一緒に動かす。
+    func moveTargets(grabbing id: String) -> [String: CGPoint] {
+        let ids = selection.contains(id) ? selection : [id]
+        var result: [String: CGPoint] = [:]
+        for i in ids {
+            guard let b = board.block(i) else { continue }
+            result[i] = CGPoint(x: b.x, y: b.y)
+            if b.isGroup {
+                for m in board.members(of: i) { result[m.id] = CGPoint(x: m.x, y: m.y) }
+            }
+        }
+        return result
     }
 
-    /// 接続ドラッグ中、ビュー座標 p の下（少し外側まで含む）にあるブロックと、入る辺
-    func portTarget(atView p: CGPoint, excluding id: String) -> (block: Block, side: Side)? {
-        let margin: CGFloat = 16
-        guard let blk = board.blocks.last(where: {
-            $0.id != id && toView($0.frame).insetBy(dx: -margin, dy: -margin).contains(p)
-        }) else { return nil }
-        return (blk, Side.nearestEdge(of: toView(blk.frame), to: p))
+    func move(_ starts: [String: CGPoint], by d: CGSize) {
+        mutate { b in
+            for (id, s) in starts {
+                guard let i = b.index(of: id) else { continue }
+                b.blocks[i].x = (s.x + d.width).rounded()
+                b.blocks[i].y = (s.y + d.height).rounded()
+            }
+        }
+    }
+
+    // MARK: グループ
+
+    /// 選択中のノート・グループを囲むグループを作る
+    func groupSelection() {
+        let ids = Array(selection)
+        guard !ids.isEmpty else { return }
+        var created: Block?
+        mutate { created = $0.group(ids, title: "グループ") }
+        if let g = created {
+            selection = [g.id]
+            editingID = g.id
+        }
+    }
+
+    func addGroupAtCenter() {
+        let c = visibleCenter
+        let g = Block(text: "グループ", x: (c.x - 160).rounded(), y: (c.y - 120).rounded(),
+                      width: 320, height: 240, color: .gray, kind: .group)
+        mutate { $0.blocks.insert(g, at: 0) }
+        selection = [g.id]
+        editingID = g.id
+    }
+
+    /// グループと中身をまとめて消す
+    func deleteGroupWithMembers(_ id: String) {
+        let ids = Set(board.members(of: id).map(\.id) + [id])
+        delete(ids)
+    }
+
+    // MARK: タスク
+
+    func addTask(to blockID: String, after taskID: String? = nil) {
+        var created: TaskItem?
+        mutate { created = $0.addTask("", to: blockID, after: taskID) }
+        if let t = created {
+            selection = [blockID]
+            editingID = nil
+            editingTaskID = t.id
+        }
+    }
+
+    func toggleTask(_ taskID: String, in blockID: String) {
+        updateBlock(blockID) { b in
+            if let j = b.tasks.firstIndex(where: { $0.id == taskID }) { b.tasks[j].done.toggle() }
+        }
+    }
+
+    /// 編集の確定。空なら消す。addNext なら次のタスクを追加して編集を続ける。
+    func commitTask(_ taskID: String, in blockID: String, text: String, addNext: Bool) {
+        if editingTaskID == taskID { editingTaskID = nil }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty {
+            mutate { $0.removeTask(taskID, from: blockID) }
+            return
+        }
+        updateBlock(blockID) { b in
+            if let j = b.tasks.firstIndex(where: { $0.id == taskID }) { b.tasks[j].text = t }
+        }
+        if addNext { addTask(to: blockID, after: taskID) }
+    }
+
+    func removeTask(_ taskID: String, from blockID: String) {
+        mutate { $0.removeTask(taskID, from: blockID) }
+    }
+
+    // MARK: 接続・リンク
+
+    func connect(_ from: String, _ to: String, fromSide: Side? = nil, toSide: Side? = nil) {
+        mutate { _ = $0.connect(from, to, fromSide: fromSide, toSide: toSide) }
     }
 
     func removeEdge(_ id: String) {
@@ -178,7 +294,7 @@ final class BoardModel {
         pendingSave?.cancel()
         pendingSave = nil
         do {
-            lastWritten = try store.save(board)
+            lastWritten = try store.save(board, to: url)
         } catch {
             NSLog("Fusen: save failed: \(error)")
         }
@@ -187,10 +303,11 @@ final class BoardModel {
     private func reloadIfChangedExternally() {
         // 未保存のローカル変更があるときはローカルを優先（直後に上書き保存される）
         guard pendingSave == nil else { return }
-        guard let data = try? Data(contentsOf: store.fileURL(for: board.id)),
+        guard let data = try? Data(contentsOf: url),
               data != lastWritten,
-              let next = try? BoardStore.decode(data)
+              var next = try? BoardStore.decode(data)
         else { return }
+        if next.id.isEmpty { next.id = board.id }
         lastWritten = data
         guard next != board else { return }
         board = next

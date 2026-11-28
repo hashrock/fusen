@@ -69,3 +69,41 @@ import Testing
     let c = EdgeCurve(start: .zero, startNormal: CGVector(dx: 1, dy: 0), end: CGPoint(x: 200, y: 0), endNormal: CGVector(dx: -1, dy: 0))
     #expect(abs(c.endAngle) < 0.001)
 }
+
+@Test func groupsAndTasks() throws {
+    var board = Board(id: "t", name: "t", blocks: [
+        Block(id: "a", x: 0, y: 0), Block(id: "b", x: 200, y: 0), Block(id: "c", x: 1000, y: 0),
+    ])
+    let g0 = board.group(["a", "b"], title: "G")
+    let g = try #require(g0)
+    #expect(Set(board.members(of: g.id).map(\.id)) == ["a", "b"])
+    #expect(board.parentGroup(of: "a")?.id == g.id)
+    #expect(board.parentGroup(of: "c") == nil)
+    let outer0 = board.group([g.id, "c"], title: "Outer")
+    let outer = try #require(outer0)
+    #expect(board.parentGroup(of: g.id)?.id == outer.id)
+    #expect(board.parentGroup(of: "a")?.id == g.id) // 一番小さいグループ
+    #expect(Set(board.children(of: nil).map(\.id)) == [outer.id])
+
+    let h = board.block("a")!.height
+    let t0 = board.addTask("x", to: "a")
+    let t = try #require(t0)
+    #expect(board.block("a")!.height == h + Board.taskRowHeight)
+    let none = board.addTask("x", to: g.id)
+    #expect(none == nil) // グループには付かない
+    board.removeTask(t.id, from: "a")
+    #expect(board.block("a")!.tasks.isEmpty)
+    #expect(board.block("a")!.height == h)
+}
+
+@Test func pathBoards() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fusen-test-\(makeID())")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = BoardStore(root: dir.appendingPathComponent("home"))
+    let path = dir.appendingPathComponent("docs/plan.json").path
+    try store.update(path) { $0.blocks.append(Block(id: "a", text: "hi")) }
+    let b = try store.load(at: URL(fileURLWithPath: path))
+    #expect(b.name == "plan")
+    #expect(b.block("a")?.text == "hi")
+    #expect(try store.url(for: "default") == store.fileURL(for: "default"))
+}

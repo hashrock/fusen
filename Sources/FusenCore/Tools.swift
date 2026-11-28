@@ -61,7 +61,7 @@ public enum Tools {
     // MARK: 定義（MCP の tools/list）
 
     public static var definitions: [[String: Any]] {
-        let board: [String: Any] = ["type": "string", "description": "ボードID（省略時 default）"]
+        let board: [String: Any] = ["type": "string", "description": "ボードID（~/.fusen/boards）または図の JSON ファイルの絶対パス。省略時 default"]
         let color: [String: Any] = ["type": "string", "enum": BlockColor.allCases.map(\.rawValue)]
         let side: [String: Any] = ["type": "string", "enum": Side.allCases.map(\.rawValue), "description": "接続点の辺"]
         func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
@@ -69,7 +69,7 @@ public enum Tools {
         func bool(_ d: String) -> [String: Any] { ["type": "boolean", "description": d] }
 
         return [
-            tool("list_boards", "ボードの一覧を返す。", [:]),
+            tool("list_boards", "ボードの一覧と、アプリで開いているドキュメント（パス）を返す。", [:]),
             tool("read_board", "ボードの全ブロック・接続・リンクをIDつきで返す。編集前に必ず読む。", [
                 "board": board,
                 "format": ["type": "string", "enum": ["outline", "json"], "description": "既定 outline"],
@@ -92,7 +92,25 @@ public enum Tools {
                 "pinned": bool("デスクトップに表示するか"),
                 "always_on_top": bool("付箋を最前面に固定するか"),
             ], required: ["id"]),
-            tool("delete_block", "ブロックと、それにつながる接続を削除する。", [
+            tool("add_group", "グループ（タイトル付きの枠）を追加し、IDを返す。block_ids を渡すとそれらを囲む大きさにする。枠の中にある要素がグループに含まれる（位置で決まる）。", [
+                "board": board,
+                "title": str("タイトル"),
+                "block_ids": ["type": "array", "items": ["type": "string"], "description": "囲むブロックのID"],
+                "x": num("左上X（block_ids なしのとき）"), "y": num("左上Y"),
+                "width": num("幅（既定320）"), "height": num("高さ（既定240）"),
+                "color": color,
+            ], required: ["title"]),
+            tool("add_task", "ノートにタスク（チェックリストの項目）を追加し、タスクIDを返す。", [
+                "board": board, "block_id": str("ブロックID"), "text": str("タスク"), "done": bool("完了済みか"),
+            ], required: ["block_id", "text"]),
+            tool("update_task", "タスクの文言・完了状態を変える。", [
+                "board": board, "block_id": str("ブロックID"), "task_id": str("タスクID"),
+                "text": str("タスク"), "done": bool("完了したか"),
+            ], required: ["block_id", "task_id"]),
+            tool("remove_task", "タスクを削除する。", [
+                "board": board, "block_id": str("ブロックID"), "task_id": str("タスクID"),
+            ], required: ["block_id", "task_id"]),
+            tool("delete_block", "ブロックと、それにつながる接続を削除する。グループを消しても中身は残る。", [
                 "board": board, "id": str("ブロックID"),
             ], required: ["id"]),
             tool("connect", "ブロック間に矢印（from → to）を追加し、接続IDを返す。辺を省略すると位置関係から自動で選ぶ。同じ向きの接続が既にあれば辺・ラベルを更新する。", [
@@ -125,14 +143,21 @@ public enum Tools {
     public static func call(_ name: String, _ a: Args, store: BoardStore) throws -> String {
         switch name {
         case "list_boards":
-            let lines = store.listBoardIDs().map { id -> String in
+            var lines = store.listBoardIDs().map { id -> String in
                 guard let b = try? store.load(id) else { return id }
                 return "\(id)\t\(b.name)\t\(b.blocks.count) blocks, \(b.edges.count) edges"
             }
-            return lines.isEmpty ? "（ボードなし。default は初回操作時に作られる）" : lines.joined(separator: "\n")
+            if lines.isEmpty { lines = ["（ボードなし。default は初回操作時に作られる）"] }
+            let open = store.openDocuments()
+            if !open.isEmpty {
+                lines.append("")
+                lines.append("アプリで開いているドキュメント（--board / board にパスを渡す）:")
+                lines += open.map { "\($0.path)\t\($0.name)" }
+            }
+            return lines.joined(separator: "\n")
 
         case "read_board":
-            let b = try store.loadOrCreate(a.board)
+            let b = try store.loadOrCreate(at: store.url(for: a.board))
             if a.string("format") == "json" {
                 return String(decoding: try BoardStore.encode(b), as: UTF8.self)
             }
@@ -174,6 +199,59 @@ public enum Tools {
                 if let top { b.blocks[i].alwaysOnTop = top }
             }
             return "updated block \(id)"
+
+        case "add_group":
+            let title = try a.require("title")
+            let color = try a.color() ?? .gray
+            let ids = (a.raw["block_ids"] as? [Any])?.compactMap { $0 as? String }
+                ?? a.string("block_ids")?.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
+                ?? []
+            let x = try a.double("x"), y = try a.double("y")
+            let w = try a.double("width"), h = try a.double("height")
+            let id = try store.update(a.board) { b -> String in
+                if !ids.isEmpty {
+                    let missing = ids.filter { b.block($0) == nil }
+                    if !missing.isEmpty { throw ToolError("ブロックが見つかりません: \(missing.joined(separator: ", "))") }
+                    return b.group(ids, title: title, color: color)!.id
+                }
+                let pos = b.nextFreePosition()
+                let g = Block(text: title, x: x ?? pos.x, y: y ?? pos.y, width: w ?? 320, height: h ?? 240,
+                              color: color, kind: .group)
+                b.blocks.insert(g, at: 0)
+                return g.id
+            }
+            return "added group \(id)"
+
+        case "add_task":
+            let blockID = try a.require("block_id"), text = try a.require("text")
+            let done = try a.bool("done") ?? false
+            let task = try store.update(a.board) { b -> TaskItem in
+                guard let blk = b.block(blockID) else { throw ToolError("ブロック \(blockID) が見つかりません") }
+                if blk.isGroup { throw ToolError("グループにはタスクを追加できません") }
+                return b.addTask(text, to: blockID, done: done)!
+            }
+            return "added task \(task.id) to \(blockID)"
+
+        case "update_task":
+            let blockID = try a.require("block_id"), taskID = try a.require("task_id")
+            let done = try a.bool("done")
+            try store.update(a.board) { b in
+                guard let i = b.index(of: blockID) else { throw ToolError("ブロック \(blockID) が見つかりません") }
+                guard let j = b.blocks[i].tasks.firstIndex(where: { $0.id == taskID }) else {
+                    throw ToolError("タスク \(taskID) が見つかりません")
+                }
+                if let t = a.string("text") { b.blocks[i].tasks[j].text = t }
+                if let done { b.blocks[i].tasks[j].done = done }
+            }
+            return "updated task \(taskID)"
+
+        case "remove_task":
+            let blockID = try a.require("block_id"), taskID = try a.require("task_id")
+            try store.update(a.board) { b in
+                guard b.block(blockID) != nil else { throw ToolError("ブロック \(blockID) が見つかりません") }
+                b.removeTask(taskID, from: blockID)
+            }
+            return "removed task \(taskID)"
 
         case "delete_block":
             let id = try a.require("id")
@@ -235,20 +313,35 @@ public enum Tools {
 
     // MARK: 表示
 
-    /// 人間とエージェント向けの読みやすいボード表示（IDつき）
+    /// 人間とエージェント向けの読みやすいボード表示（IDつき）。グループの中身は字下げして表示する。
     public static func outline(_ b: Board) -> String {
         func oneLine(_ s: String) -> String {
             s.isEmpty ? "(空)" : s.replacingOccurrences(of: "\n", with: " / ")
         }
-        var lines = ["\(b.id) (\(b.name)) — \(b.blocks.count) blocks, \(b.edges.count) edges"]
-        for blk in b.blocks {
+        var lines = ["\(b.name) — \(b.blocks.filter { !$0.isGroup }.count) notes, \(b.blocks.filter(\.isGroup).count) groups, \(b.edges.count) edges"]
+
+        func render(_ blk: Block, depth: Int) {
+            let pad = String(repeating: "  ", count: depth)
             var flags = [blk.color.rawValue, "\(Int(blk.x)),\(Int(blk.y)) \(Int(blk.width))x\(Int(blk.height))"]
             if blk.pinned { flags.append(blk.alwaysOnTop ? "pinned, top" : "pinned") }
-            lines.append("[\(blk.id)] \(oneLine(blk.text))  (\(flags.joined(separator: ", ")))")
+            if blk.isGroup {
+                lines.append("\(pad)▣ [\(blk.id)] \(oneLine(blk.text))  (group, \(flags.joined(separator: ", ")))")
+            } else {
+                let progress = blk.tasks.isEmpty ? "" : " \(blk.tasks.filter(\.done).count)/\(blk.tasks.count)"
+                lines.append("\(pad)[\(blk.id)] \(oneLine(blk.text))\(progress)  (\(flags.joined(separator: ", ")))")
+                for t in blk.tasks {
+                    lines.append("\(pad)    [\(t.done ? "x" : " ")] \(oneLine(t.text))  (task \(t.id))")
+                }
+            }
             for l in blk.links {
-                lines.append("    link [\(l.id)] \(l.kind.rawValue): \(l.target)\(l.title.map { " 「\($0)」" } ?? "")")
+                lines.append("\(pad)    link [\(l.id)] \(l.kind.rawValue): \(l.target)\(l.title.map { " 「\($0)」" } ?? "")")
+            }
+            if blk.isGroup {
+                for child in b.children(of: blk.id) { render(child, depth: depth + 1) }
             }
         }
+        for top in b.children(of: nil) { render(top, depth: 0) }
+
         if !b.edges.isEmpty {
             lines.append("edges:")
             for e in b.edges {

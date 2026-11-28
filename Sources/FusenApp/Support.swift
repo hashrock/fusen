@@ -16,6 +16,9 @@ extension BlockColor {
 
     var fill: Color { Color(nsColor: nsColor) }
 
+    /// グループの枠線など、少し濃い色
+    var strokeColor: Color { Color(nsColor: nsColor.blended(withFraction: 0.45, of: .black) ?? nsColor) }
+
     var label: String {
         switch self {
         case .yellow: return "黄"

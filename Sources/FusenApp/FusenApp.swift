@@ -7,11 +7,11 @@ struct FusenApp: App {
 
     var body: some Scene {
         Window("Fusen", id: "main") {
-            ContentView(model: appDelegate.model)
+            ContentView(workspace: appDelegate.workspace)
                 .frame(minWidth: 600, minHeight: 400)
         }
         .defaultSize(width: 1000, height: 700)
-        .commands { BoardCommands(model: appDelegate.model) }
+        .commands { BoardCommands(workspace: appDelegate.workspace) }
 
         MenuBarExtra("Fusen", systemImage: "note.text") {
             MenuContent()
@@ -25,21 +25,25 @@ struct FusenApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = BoardModel()
-    private var stickies: StickyManager?
+    let workspace = Workspace()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // swift run で起動したときもDockに出て前面に来るように
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        stickies = StickyManager(model: model)
+        workspace.restore()
     }
 
     /// メインウィンドウを閉じても付箋は残す
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
-        model.saveNow()
+        workspace.saveAll()
+    }
+
+    /// Dock アイコンへのドロップ / 「このアプリで開く」
+    func application(_ application: NSApplication, open urls: [URL]) {
+        _ = workspace.openDropped(urls)
     }
 }
 
@@ -59,8 +63,11 @@ struct MenuContent: View {
 }
 
 struct BoardCommands: Commands {
-    let model: BoardModel
+    let workspace: Workspace
     @Environment(\.openSettings) private var openSettings
+
+    private var model: BoardModel? { workspace.current }
+    private var noSelection: Bool { model?.selection.isEmpty ?? true }
 
     var body: some Commands {
         CommandGroup(after: .appSettings) {
@@ -70,28 +77,62 @@ struct BoardCommands: Commands {
             }
         }
         CommandGroup(replacing: .newItem) {
-            Button("新しいブロック") { model.addBlockAtCenter() }
+            Button("新しいブロック") { model?.addBlockAtCenter() }
                 .keyboardShortcut("n")
+                .disabled(model == nil)
+            Button("新しいグループ") { model?.addGroupAtCenter() }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(model == nil)
+            Divider()
+            Button("新しいドキュメント") { workspace.newDocument() }
+                .keyboardShortcut("t")
+            Button("開く…") { workspace.showOpenPanel() }
+                .keyboardShortcut("o")
+        }
+        CommandGroup(replacing: .saveItem) {
+            Button("タブを閉じる") { workspace.closeCurrent() }
+                .keyboardShortcut("w")
+                .disabled(model == nil)
+            Button("Finder で表示") {
+                if let url = model?.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+            .disabled(model == nil)
         }
         CommandGroup(after: .toolbar) {
-            Button("拡大") { model.zoomBy(1.25) }
+            Button("拡大") { model?.zoomBy(1.25) }
                 .keyboardShortcut("=", modifiers: .command)
-            Button("縮小") { model.zoomBy(1 / 1.25) }
+            Button("縮小") { model?.zoomBy(1 / 1.25) }
                 .keyboardShortcut("-", modifiers: .command)
-            Button("100%") { model.resetZoom() }
+            Button("100%") { model?.resetZoom() }
                 .keyboardShortcut("0", modifiers: .command)
+            Divider()
+            Button("次のタブ") { workspace.selectNext(1) }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+            Button("前のタブ") { workspace.selectNext(-1) }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
             Divider()
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("ブロックを削除") { model.deleteSelection() }
+            Button("削除") { model?.deleteSelection() }
                 .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(model.selection.isEmpty || model.editingID != nil)
+                .disabled(noSelection || model?.editingID != nil)
+            Button("タスクを追加") {
+                if let model, let id = model.selection.first, model.board.block(id)?.isGroup == false {
+                    model.addTask(to: id)
+                }
+            }
+            .keyboardShortcut("l")
+            .disabled(model?.selection.count != 1)
+            Button("グループ化") { model?.groupSelection() }
+                .keyboardShortcut("g")
+                .disabled(noSelection)
             Button("ピン留めを切り替え") {
+                guard let model else { return }
                 for id in model.selection { model.togglePin(id) }
             }
             .keyboardShortcut("p", modifiers: [.command, .shift])
-            .disabled(model.selection.isEmpty)
+            .disabled(noSelection)
         }
     }
 }

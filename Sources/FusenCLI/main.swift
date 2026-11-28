@@ -110,6 +110,18 @@ case "disconnect":
         run("disconnect", p, ["from": p.positional[0], "to": p.positional[1]])
     }
     run("disconnect", p, ["edge_id": p.arg(0, "接続ID")])
+case "group":
+    // fusen group <title> [block-id...]
+    run("add_group", p, ["title": p.arg(0, "タイトル"), "block_ids": Array(p.positional.dropFirst())])
+case "task":
+    // fusen task add|done|undone|rm ...
+    switch p.arg(0, "サブコマンド（add / done / undone / rm）") {
+    case "add": run("add_task", p, ["block_id": p.arg(1, "ブロックID"), "text": p.arg(2, "タスク")])
+    case "done": run("update_task", p, ["block_id": p.arg(1, "ブロックID"), "task_id": p.arg(2, "タスクID"), "done": true])
+    case "undone": run("update_task", p, ["block_id": p.arg(1, "ブロックID"), "task_id": p.arg(2, "タスクID"), "done": false])
+    case "rm": run("remove_task", p, ["block_id": p.arg(1, "ブロックID"), "task_id": p.arg(2, "タスクID")])
+    case let other: fail("不明なサブコマンド task \(other)（add / done / undone / rm）")
+    }
 case "link":
     run("add_link", p, ["block_id": p.arg(0, "ブロックID"), "kind": p.arg(1, "種類"), "target": p.arg(2, "リンク先")])
 case "unlink":

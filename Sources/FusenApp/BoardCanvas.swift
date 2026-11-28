@@ -36,13 +36,25 @@ struct BoardCanvas: View {
                     .simultaneousGesture(TapGesture().onEnded {
                         model.selection = []
                         model.editingID = nil
+                        model.editingTaskID = nil
                         focused = true
                     })
+
+                // 描画順: グループ（大きいものほど奥）→ 矢印 → ノート
+                ForEach(model.groupsBackToFront) { block in
+                    BlockView(
+                        model: model,
+                        block: block,
+                        onSelect: { focused = true },
+                        onLinkDrag: { side, p in linkDrag = LinkDrag(from: block.id, fromSide: side, point: p) },
+                        onLinkEnd: { side, p in endLink(from: block.id, side: side, at: p) }
+                    )
+                }
 
                 EdgeLayer(model: model, linkDrag: nil)
                     .allowsHitTesting(false)
 
-                ForEach(model.board.blocks) { block in
+                ForEach(model.notes) { block in
                     BlockView(
                         model: model,
                         block: block,
@@ -89,9 +101,6 @@ struct BoardCanvas: View {
     }
 }
 
-extension Block {
-    var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
-}
 
 // MARK: - ズーム表示
 

@@ -9,6 +9,9 @@ Usage:
   fusen set <id> [--text t] [--color c] [--x n] [--y n] [--w n] [--h n]
                  [--pin [true|false]] [--top [true|false]]
   fusen rm <id>                          ブロックと、つながる矢印を削除
+  fusen group <title> [id...]            グループ（枠）を追加。id を渡すとそれらを囲む
+  fusen task add <id> <text>             ノートにタスクを追加
+  fusen task done|undone|rm <id> <task-id>
   fusen connect <from> <to> [--label l] [--from-side s] [--to-side s]
                                          矢印を追加（s: top/right/bottom/left、省略時は自動）
   fusen disconnect <edge-id> | <from> <to>
@@ -18,8 +21,9 @@ Usage:
   fusen --skill                          Agent Skill: エージェント向けの使い方
   fusen --version
 
-すべてのコマンドは --board <id> でボードを選べる（既定 default）。
-データ: ~/.fusen/boards/<id>.json（FUSEN_HOME で変更）。起動中のアプリは変更を即反映する。
+すべてのコマンドは --board でボードを選べる（既定 default）。ID（~/.fusen/boards/<id>.json）か、
+図の JSON ファイルのパスを渡す。アプリで開いているドキュメントのパスは fusen ls で分かる。
+起動中のアプリは変更を即反映する。
 """
 
 let skillText = #"""
@@ -27,15 +31,17 @@ let skillText = #"""
 
 Fusen は macOS の付箋アプリ兼ブロック図エディタ。ボード上のブロック（付箋）を矢印でつなぐ。
 ブロックを pin すると、その人のデスクトップに付箋として表示される。
-データは `~/.fusen/boards/<board>.json`（`FUSEN_HOME` で変更）。CLI・MCP・アプリは同じファイルを
+図は 1 つの JSON ファイル。アプリはタブで複数の図を開ける。CLI・MCP・アプリは同じファイルを
 読み書きし、起動中のアプリは変更をすぐ画面に反映する。アプリが起動していなくても CLI は使える。
-全コマンドは `--board <id>` でボードを選べる（既定 `default`）。
+全コマンドは `--board` で図を選ぶ: ID（`~/.fusen/boards/<id>.json`）か JSON ファイルのパス。
+省略時は `default`。本人が「今開いている図」と言ったら `fusen ls` でパスを確かめる。
 
 ## 見てから触る
 
 ```sh
-fusen ls              # ボード一覧
-fusen show            # ブロック・リンク・矢印を ID つきで
+fusen ls              # ボード一覧と、アプリで開いているドキュメントのパス
+fusen show --board ~/notes/plan.json
+fusen show            # ブロック・タスク・リンク・矢印を ID つきで（グループの中身は字下げ）
 fusen show --json     # 座標や付箋の位置まで含む生データ
 ```
 
@@ -56,6 +62,27 @@ fusen rm <id>         # つながる矢印も消える
 - 色: yellow（既定） pink blue green purple gray。状態を色で表すと見やすい
   （例: 進行中 blue、完了 green、ブロック中 pink）。
 - 改行を入れるときは `$'1行目\n2行目'`。
+
+## グループ（包含関係）
+
+```sh
+fusen group "フロントエンド" <id> <id>        # それらを囲む枠を作る
+fusen group "未分類" --x 0 --y 400 --w 400 --h 300
+fusen set <group-id> --text "新しい名前"
+```
+
+グループはタイトル付きの枠。枠の中にある要素がそのグループに含まれる（位置で決まる）。
+入れ子にでき、アプリでグループを動かすと中身も動く。中に足すときは枠内の座標に add する。
+`fusen rm <group-id>` は枠だけ消して中身は残す。グループも矢印でつなげる。
+
+## タスク
+
+```sh
+fusen task add <id> "テストを書く"
+fusen task done <id> <task-id>       # 完了。undone で戻す、rm で削除
+```
+
+タスクはノートの中のチェックリスト。`show` に `[x]` / `[ ]` とタスク ID が出る。
 
 ## 矢印
 
@@ -96,5 +123,6 @@ pin した付箋は本人の画面に直接出る。頼まれたとき、また�
 ## MCP
 
 同じ操作は MCP でもできる（`claude mcp add fusen -- fusen mcp`）。
-ツール: list_boards read_board add_block update_block delete_block connect disconnect add_link remove_link
+ツール: list_boards read_board add_block update_block delete_block add_group add_task update_task remove_task
+connect disconnect add_link remove_link
 """#

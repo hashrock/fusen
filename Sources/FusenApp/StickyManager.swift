@@ -15,6 +15,16 @@ final class StickyManager: NSObject, NSWindowDelegate {
         sync(model.board)
     }
 
+    /// ドキュメントを閉じたとき
+    func closeAll() {
+        for (_, panel) in panels {
+            panel.delegate = nil
+            panel.close()
+        }
+        panels = [:]
+        model.onBoardChanged = nil
+    }
+
     func sync(_ board: Board) {
         let pinned = Dictionary(
             board.blocks.filter(\.pinned).map { ($0.id, $0) },
@@ -131,6 +141,13 @@ struct StickyView: View {
                             editing = true
                             focused = true
                         }
+                }
+                if !block.tasks.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(block.tasks) { task in
+                            TaskRow(model: model, blockID: blockID, task: task, editable: false)
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
                 LinkChips(links: block.links)
