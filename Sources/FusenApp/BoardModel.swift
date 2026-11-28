@@ -16,8 +16,58 @@ final class BoardModel {
     var editingID: String?
     var linkPrompt: LinkPrompt?
 
-    /// 「新しいブロック」を置く位置（ボード座標）。キャンバスが更新する。
-    @ObservationIgnored var visibleCenter = CGPoint(x: 400, y: 300)
+    // MARK: ビューポート（保存しない表示状態）。ビュー座標 = ボード座標 × zoom + pan
+
+    var pan: CGSize = .zero
+    var zoom: CGFloat = 1
+    /// キャンバスの表示サイズ。キャンバスが更新する。
+    @ObservationIgnored var viewSize = CGSize(width: 800, height: 600)
+    static let zoomRange: ClosedRange<CGFloat> = 0.2...4
+
+    func toBoard(_ p: CGPoint) -> CGPoint {
+        CGPoint(x: (p.x - pan.width) / zoom, y: (p.y - pan.height) / zoom)
+    }
+
+    func toView(_ r: CGRect) -> CGRect {
+        CGRect(x: r.minX * zoom + pan.width, y: r.minY * zoom + pan.height,
+               width: r.width * zoom, height: r.height * zoom)
+    }
+
+    /// 「新しいブロック」を置く位置（ボード座標）
+    var visibleCenter: CGPoint {
+        toBoard(CGPoint(x: viewSize.width / 2, y: viewSize.height / 2))
+    }
+
+    /// p（ビュー座標、省略時は中央）を固定してズームする
+    func zoomBy(_ factor: CGFloat, around p: CGPoint? = nil) {
+        let anchor = p ?? CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)
+        let b = toBoard(anchor)
+        let z = min(max(zoom * factor, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+        guard z != zoom else { return }
+        zoom = z
+        pan = CGSize(width: anchor.x - b.x * z, height: anchor.y - b.y * z)
+    }
+
+    func resetZoom() {
+        zoomBy(1 / zoom)
+    }
+
+    func panBy(_ dx: CGFloat, _ dy: CGFloat) {
+        pan = CGSize(width: pan.width + dx, height: pan.height + dy)
+    }
+
+    /// ビュー座標 p にある一番手前のブロック
+    func block(atView p: CGPoint) -> Block? {
+        let b = toBoard(p)
+        return board.blocks.last { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).contains(b) }
+    }
+
+    /// 右クリック時など: そのブロックが未選択なら選択する
+    func selectBlock(atView p: CGPoint) {
+        guard let blk = block(atView: p) else { return }
+        if editingID != blk.id { editingID = nil }
+        if !selection.contains(blk.id) { selection = [blk.id] }
+    }
     /// ボードが変わるたびに呼ばれる（付箋ウィンドウの同期用）
     @ObservationIgnored var onBoardChanged: ((Board) -> Void)?
 

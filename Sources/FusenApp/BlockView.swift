@@ -4,7 +4,6 @@ import SwiftUI
 struct BlockView: View {
     let model: BoardModel
     let block: Block
-    let pan: CGSize
     let onSelect: () -> Void
     let onLinkDrag: (CGPoint) -> Void
     let onLinkEnd: (CGPoint) -> Void
@@ -16,23 +15,28 @@ struct BlockView: View {
 
     private var isSelected: Bool { model.selection.contains(block.id) }
     private var isEditing: Bool { model.editingID == block.id }
+    /// ズーム倍率。サイズ・文字・余白にこれを掛けて描く（scaleEffect だと編集中の TextField が追従しないため）
+    private var z: CGFloat { model.zoom }
+    private var viewFrame: CGRect { model.toView(block.frame) }
 
     var body: some View {
         content
-            .frame(width: block.width, height: block.height, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(block.color.fill))
+            .frame(width: viewFrame.width, height: viewFrame.height, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 8 * z, style: .continuous).fill(block.color.fill))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 8 * z, style: .continuous)
                     .strokeBorder(isSelected ? Color.accentColor : Color.black.opacity(0.12),
                                   lineWidth: isSelected ? 2 : 1)
             )
             .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+            // 当たり判定はカード本体に。ハンドルの overlay より後ろで付けるとはみ出し部分がクリックを受けない
+            .contentShape(RoundedRectangle(cornerRadius: 8 * z, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 if block.pinned {
                     Image(systemName: block.alwaysOnTop ? "pin.circle.fill" : "pin.fill")
-                        .font(.system(size: 10))
+                        .font(.system(size: 10 * z))
                         .foregroundStyle(Color.black.opacity(0.5))
-                        .padding(6)
+                        .padding(6 * z)
                         .help(block.alwaysOnTop ? "デスクトップに表示中（最前面）" : "デスクトップに表示中")
                 }
             }
@@ -43,7 +47,6 @@ struct BlockView: View {
                 if isSelected && !isEditing { connectHandle.offset(x: 10) }
             }
             .environment(\.colorScheme, .light)
-            .contentShape(Rectangle())
             .gesture(moveGesture, including: isEditing ? .subviews : .all)
             .onTapGesture(count: 2) {
                 model.selection = [block.id]
@@ -55,7 +58,6 @@ struct BlockView: View {
                 model.selection = [block.id]
                 onSelect()
             })
-            .contextMenu { BlockMenu(model: model, block: block) }
             .onChange(of: isEditing) { was, now in
                 // 編集終了時（Enter・Esc・他所をクリック・別ブロックを編集）にテキストを確定
                 if was && !now && draft != block.text {
@@ -64,12 +66,11 @@ struct BlockView: View {
                 }
             }
             // position は最後に。先に付けるとジェスチャーがキャンバス全体に広がる。
-            .position(x: block.x + block.width / 2 + pan.width,
-                      y: block.y + block.height / 2 + pan.height)
+            .position(x: viewFrame.midX, y: viewFrame.midY)
     }
 
     @ViewBuilder private var content: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6 * z) {
             if isEditing {
                 TextField("テキスト", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -86,10 +87,10 @@ struct BlockView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
-            LinkChips(links: block.links)
+            LinkChips(links: block.links, scale: z)
         }
-        .font(.system(size: 13))
-        .padding(10)
+        .font(.system(size: 13 * z))
+        .padding(10 * z)
     }
 
     private func endEditing() {
@@ -106,8 +107,8 @@ struct BlockView: View {
                 }
                 guard let s = moveStart else { return }
                 model.updateBlock(block.id) {
-                    $0.x = (s.x + v.translation.width).rounded()
-                    $0.y = (s.y + v.translation.height).rounded()
+                    $0.x = (s.x + v.translation.width / z).rounded()
+                    $0.y = (s.y + v.translation.height / z).rounded()
                 }
             }
             .onEnded { _ in moveStart = nil }
@@ -118,8 +119,8 @@ struct BlockView: View {
             .fill(Color.accentColor)
             .frame(width: 12, height: 12)
             .overlay(Circle().stroke(.white, lineWidth: 2))
-            .padding(4)
-            .contentShape(Circle())
+            .padding(6)
+            .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .named("canvas"))
                     .onChanged { onLinkDrag($0.location) }
@@ -140,8 +141,8 @@ struct BlockView: View {
                         if sizeStart == nil { sizeStart = CGSize(width: block.width, height: block.height) }
                         guard let s = sizeStart else { return }
                         model.updateBlock(block.id) {
-                            $0.width = max(80, s.width + v.translation.width).rounded()
-                            $0.height = max(44, s.height + v.translation.height).rounded()
+                            $0.width = max(80, s.width + v.translation.width / z).rounded()
+                            $0.height = max(44, s.height + v.translation.height / z).rounded()
                         }
                     }
                     .onEnded { _ in sizeStart = nil }
@@ -150,89 +151,23 @@ struct BlockView: View {
     }
 }
 
-// MARK: - 右クリックメニュー
-
-struct BlockMenu: View {
-    let model: BoardModel
-    let block: Block
-
-    var body: some View {
-        Button(block.pinned ? "デスクトップから外す" : "デスクトップにピン留め") {
-            model.togglePin(block.id)
-        }
-        if block.pinned {
-            Button(block.alwaysOnTop ? "最前面表示をやめる" : "常に最前面に表示") {
-                model.updateBlock(block.id) { $0.alwaysOnTop.toggle() }
-            }
-        }
-        Menu("色") {
-            ForEach(BlockColor.allCases, id: \.self) { c in
-                Button(c.label) { model.updateBlock(block.id) { $0.color = c } }
-            }
-        }
-
-        Divider()
-
-        Menu("リンクを追加") {
-            Button("GitHub Issue / PR…") { model.linkPrompt = .init(blockID: block.id, kind: .github) }
-            Button("フォルダ…") {
-                if let path = LinkActions.pickFolder() {
-                    model.addLink(to: block.id, kind: .folder, target: path)
-                }
-            }
-            Button("herdr ターミナル…") { model.linkPrompt = .init(blockID: block.id, kind: .herdr) }
-            Button("URL…") { model.linkPrompt = .init(blockID: block.id, kind: .url) }
-        }
-        if !block.links.isEmpty {
-            Menu("リンクを開く") {
-                ForEach(block.links) { l in Button(l.displayName) { LinkActions.open(l) } }
-            }
-            Menu("リンクを削除") {
-                ForEach(block.links) { l in
-                    Button(l.displayName) { model.removeLink(blockID: block.id, linkID: l.id) }
-                }
-            }
-        }
-
-        let edges = model.board.edges.filter { $0.from == block.id || $0.to == block.id }
-        if !edges.isEmpty {
-            Menu("接続を解除") {
-                ForEach(edges) { e in
-                    Button(edgeTitle(e)) { model.removeEdge(e.id) }
-                }
-            }
-        }
-
-        Divider()
-
-        Button("削除", role: .destructive) { model.delete([block.id]) }
-    }
-
-    private func edgeTitle(_ e: FusenCore.Edge) -> String {
-        let outgoing = e.from == block.id
-        let otherID = outgoing ? e.to : e.from
-        let text = model.board.block(otherID)?.text ?? otherID
-        let short = text.split(separator: "\n").first.map(String.init) ?? otherID
-        return (outgoing ? "→ " : "← ") + String(short.prefix(24))
-    }
-}
-
 // MARK: - リンク表示
 
 struct LinkChips: View {
     let links: [BlockLink]
+    var scale: CGFloat = 1
 
     var body: some View {
         if !links.isEmpty {
-            HStack(spacing: 4) {
+            HStack(spacing: 4 * scale) {
                 ForEach(links) { link in
                     Button { LinkActions.open(link) } label: {
                         Label(link.displayName, systemImage: link.kind.symbol)
                             .labelStyle(.titleAndIcon)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 10 * scale, weight: .medium))
                             .lineLimit(1)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 6 * scale)
+                            .padding(.vertical, 2 * scale)
                             .background(Capsule().fill(Color.black.opacity(0.08)))
                             .foregroundStyle(Color.black.opacity(0.75))
                     }

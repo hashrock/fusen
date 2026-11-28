@@ -153,13 +153,37 @@ final class CLIInstaller {
 
 // MARK: - 設定画面
 
+enum AppSettings {
+    /// マウスホイールでのズーム方向を反転する
+    static let invertWheelZoom = "invertWheelZoom"
+}
+
 struct SettingsView: View {
     var body: some View {
         TabView {
+            CanvasSettingsView()
+                .tabItem { Label("キャンバス", systemImage: "square.on.square") }
             CLIInstallView()
                 .tabItem { Label("コマンドライン", systemImage: "terminal") }
         }
         .frame(width: 560)
+    }
+}
+
+struct CanvasSettingsView: View {
+    @AppStorage(AppSettings.invertWheelZoom) private var invertWheelZoom = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("マウスホイールのズーム方向を反転", isOn: $invertWheelZoom)
+            } header: {
+                Text("ズーム")
+            } footer: {
+                Text("トラックパッドはピンチでズーム、2本指スクロールでパンします。")
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

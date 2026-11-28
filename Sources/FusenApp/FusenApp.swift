@@ -73,6 +73,15 @@ struct BoardCommands: Commands {
             Button("新しいブロック") { model.addBlockAtCenter() }
                 .keyboardShortcut("n")
         }
+        CommandGroup(after: .toolbar) {
+            Button("拡大") { model.zoomBy(1.25) }
+                .keyboardShortcut("=", modifiers: .command)
+            Button("縮小") { model.zoomBy(1 / 1.25) }
+                .keyboardShortcut("-", modifiers: .command)
+            Button("100%") { model.resetZoom() }
+                .keyboardShortcut("0", modifiers: .command)
+            Divider()
+        }
         CommandGroup(after: .pasteboard) {
             Divider()
             Button("ブロックを削除") { model.deleteSelection() }
