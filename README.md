@@ -11,6 +11,16 @@
 - ブロックに GitHub Issue/PR・ローカルフォルダ・herdr ターミナル・URL を紐付けられる
 - CLI `fusen` から操作できる。`fusen --skill` でエージェント向けの使い方を出力
 
+## ダウンロード
+
+**[Fusen 0.1.0 をダウンロード](https://github.com/hashrock/fusen/releases/download/v0.1.0/Fusen-0.1.0.zip)**
+（[リリース一覧](https://github.com/hashrock/fusen/releases/latest)）
+
+展開して `Fusen.app` をアプリケーションフォルダへ。Developer ID 署名と公証済み。
+CLI は アプリの「設定… > コマンドライン」から `~/.local/bin/fusen` にインストールできる。
+
+動作環境: macOS 14 以降（Apple Silicon / Intel）
+
 ## 構成
 
 ```
@@ -68,3 +78,12 @@ fusen layout [<group>]
 fusen --skill                             # エージェント向けの使い方
 ```
 
+## リリース
+
+```sh
+scripts/release.sh               # ユニバーサルビルド → Developer ID 署名 → 公証 → staple → dist/Fusen-<版>.zip
+scripts/release.sh --no-notarize # 署名と zip だけ
+```
+
+版は `Sources/FusenCLI/main.swift` の `fusenVersion`。公証はキーチェーンのプロファイル
+（既定 `nanovid`、`NOTARY_PROFILE` で変更）を使う。

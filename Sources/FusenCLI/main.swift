@@ -68,7 +68,7 @@ func run(_ tool: String, _ p: Parsed, _ extra: [String: Any] = [:]) -> Never {
 func openApp() -> Never {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    p.arguments = ["-b", "local.fusen"]
+    p.arguments = ["-b", "com.hashrock.fusen"]
     p.standardError = FileHandle.nullDevice
     do { try p.run() } catch { fail("open を実行できません: \(error)") }
     p.waitUntilExit()
