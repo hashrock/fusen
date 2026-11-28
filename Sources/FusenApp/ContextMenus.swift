@@ -30,6 +30,12 @@ enum ContextMenus {
             sub.add("herdr ターミナル…") { model.linkPrompt = .init(blockID: id, kind: .herdr) }
             sub.add("URL…") { model.linkPrompt = .init(blockID: id, kind: .url) }
         }
+        let githubRefs = block.links.filter { $0.kind == .github }.compactMap { GitHubRef($0.target) }
+        if !githubRefs.isEmpty {
+            menu.add("GitHub の状態を更新") {
+                for ref in githubRefs { GitHubStatusStore.shared.ensure(ref, force: true) }
+            }
+        }
         if !block.links.isEmpty {
             menu.submenu("リンクを開く") { sub in
                 for l in block.links { sub.add(l.displayName) { LinkActions.open(l) } }

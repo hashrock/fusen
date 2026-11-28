@@ -132,8 +132,17 @@ final class BoardModel {
         delete(selection)
     }
 
-    func connect(_ from: String, _ to: String) {
-        mutate { _ = $0.connect(from, to) }
+    func connect(_ from: String, _ to: String, fromSide: Side? = nil, toSide: Side? = nil) {
+        mutate { _ = $0.connect(from, to, fromSide: fromSide, toSide: toSide) }
+    }
+
+    /// 接続ドラッグ中、ビュー座標 p の下（少し外側まで含む）にあるブロックと、入る辺
+    func portTarget(atView p: CGPoint, excluding id: String) -> (block: Block, side: Side)? {
+        let margin: CGFloat = 16
+        guard let blk = board.blocks.last(where: {
+            $0.id != id && toView($0.frame).insetBy(dx: -margin, dy: -margin).contains(p)
+        }) else { return nil }
+        return (blk, Side.nearestEdge(of: toView(blk.frame), to: p))
     }
 
     func removeEdge(_ id: String) {

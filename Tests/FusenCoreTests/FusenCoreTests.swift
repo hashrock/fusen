@@ -49,3 +49,23 @@ import Testing
     #expect(store.listBoardIDs() == ["default"])
     #expect(throws: BoardStoreError.self) { try store.load("../etc") }
 }
+
+@Test func edgeSides() {
+    let a = CGRect(x: 0, y: 0, width: 100, height: 50)
+    let right = CGRect(x: 300, y: 10, width: 100, height: 50)
+    let below = CGRect(x: 20, y: 300, width: 100, height: 50)
+    #expect(Edge(from: "a", to: "b").resolvedSides(from: a, to: right) == (.right, .left))
+    #expect(Edge(from: "a", to: "b").resolvedSides(from: a, to: below) == (.bottom, .top))
+    // 片側だけ指定したら、もう片方は近い接続点
+    #expect(Edge(from: "a", to: "b", fromSide: .bottom).resolvedSides(from: a, to: right).to == .left)
+    #expect(Side.nearestEdge(of: a, to: CGPoint(x: 50, y: 45)) == .bottom)
+
+    var board = Board(id: "t", name: "t", blocks: [Block(id: "a"), Block(id: "b")])
+    board.connect("a", "b")
+    board.connect("a", "b", fromSide: .top)
+    #expect(board.edges.count == 1)
+    #expect(board.edges[0].fromSide == .top)
+
+    let c = EdgeCurve(start: .zero, startNormal: CGVector(dx: 1, dy: 0), end: CGPoint(x: 200, y: 0), endNormal: CGVector(dx: -1, dy: 0))
+    #expect(abs(c.endAngle) < 0.001)
+}

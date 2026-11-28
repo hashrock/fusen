@@ -40,6 +40,14 @@ public struct Args {
         return v
     }
 
+    public func side(_ key: String) throws -> Side? {
+        guard let s = string(key) else { return nil }
+        guard let v = Side(rawValue: s) else {
+            throw ToolError("\(key) は \(Side.allCases.map(\.rawValue).joined(separator: ", ")) のいずれか")
+        }
+        return v
+    }
+
     public func color() throws -> BlockColor? {
         guard let s = string("color") else { return nil }
         guard let c = BlockColor(rawValue: s) else {
@@ -55,6 +63,7 @@ public enum Tools {
     public static var definitions: [[String: Any]] {
         let board: [String: Any] = ["type": "string", "description": "ボードID（省略時 default）"]
         let color: [String: Any] = ["type": "string", "enum": BlockColor.allCases.map(\.rawValue)]
+        let side: [String: Any] = ["type": "string", "enum": Side.allCases.map(\.rawValue), "description": "接続点の辺"]
         func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
         func num(_ d: String) -> [String: Any] { ["type": "number", "description": d] }
         func bool(_ d: String) -> [String: Any] { ["type": "boolean", "description": d] }
@@ -86,8 +95,9 @@ public enum Tools {
             tool("delete_block", "ブロックと、それにつながる接続を削除する。", [
                 "board": board, "id": str("ブロックID"),
             ], required: ["id"]),
-            tool("connect", "ブロック間に矢印（from → to）を追加し、接続IDを返す。", [
+            tool("connect", "ブロック間に矢印（from → to）を追加し、接続IDを返す。辺を省略すると位置関係から自動で選ぶ。同じ向きの接続が既にあれば辺・ラベルを更新する。", [
                 "board": board, "from": str("始点ブロックID"), "to": str("終点ブロックID"), "label": str("矢印のラベル"),
+                "from_side": side, "to_side": side,
             ], required: ["from", "to"]),
             tool("disconnect", "接続を削除する。edge_id か from/to の組で指定。", [
                 "board": board, "edge_id": str("接続ID"), "from": str("始点ブロックID"), "to": str("終点ブロックID"),
@@ -175,8 +185,9 @@ public enum Tools {
 
         case "connect":
             let from = try a.require("from"), to = try a.require("to")
+            let fromSide = try a.side("from_side"), toSide = try a.side("to_side")
             let edge = try store.update(a.board) { b -> Edge in
-                guard let e = b.connect(from, to, label: a.string("label")) else {
+                guard let e = b.connect(from, to, label: a.string("label"), fromSide: fromSide, toSide: toSide) else {
                     throw ToolError("接続できません（ブロックIDを確認。自分自身には接続不可）")
                 }
                 return e
@@ -244,7 +255,9 @@ public enum Tools {
                 let from = b.block(e.from).map { oneLine($0.text) } ?? "?"
                 let to = b.block(e.to).map { oneLine($0.text) } ?? "?"
                 let label = e.label.map { " 「\($0)」" } ?? ""
-                lines.append("  [\(e.id)] \(e.from) \(from) → \(e.to) \(to)\(label)")
+                let fs = e.fromSide.map { " (\($0.rawValue))" } ?? ""
+                let ts = e.toSide.map { " (\($0.rawValue))" } ?? ""
+                lines.append("  [\(e.id)] \(e.from) \(from)\(fs) → \(e.to) \(to)\(ts)\(label)")
             }
         }
         return lines.joined(separator: "\n")

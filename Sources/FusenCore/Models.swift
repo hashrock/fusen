@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// 8桁の短いID。MCP経由で人間やAIが扱いやすいよう短くしている。
@@ -45,13 +46,18 @@ public struct Board: Codable, Equatable, Sendable {
     }
 
     /// 接続を追加する。同じ向きの接続が既にあればそれを返す。
+    /// 同じ向きの接続が既にあれば、指定された辺・ラベルで更新してそれを返す。
     @discardableResult
-    public mutating func connect(_ from: String, _ to: String, label: String? = nil) -> Edge? {
+    public mutating func connect(_ from: String, _ to: String, label: String? = nil,
+                                 fromSide: Side? = nil, toSide: Side? = nil) -> Edge? {
         guard from != to, block(from) != nil, block(to) != nil else { return nil }
-        if let existing = edges.first(where: { $0.from == from && $0.to == to }) {
-            return existing
+        if let i = edges.firstIndex(where: { $0.from == from && $0.to == to }) {
+            if let fromSide { edges[i].fromSide = fromSide }
+            if let toSide { edges[i].toSide = toSide }
+            if let label { edges[i].label = label }
+            return edges[i]
         }
-        let edge = Edge(from: from, to: to, label: label)
+        let edge = Edge(from: from, to: to, label: label, fromSide: fromSide, toSide: toSide)
         edges.append(edge)
         return edge
     }
@@ -154,12 +160,115 @@ public struct Edge: Codable, Equatable, Identifiable, Sendable {
     public var from: String
     public var to: String
     public var label: String?
+    /// 矢印が出る辺。nil なら位置関係から自動で決める
+    public var fromSide: Side?
+    /// 矢印が入る辺。nil なら位置関係から自動で決める
+    public var toSide: Side?
 
-    public init(id: String = makeID(), from: String, to: String, label: String? = nil) {
+    public init(id: String = makeID(), from: String, to: String, label: String? = nil,
+                fromSide: Side? = nil, toSide: Side? = nil) {
         self.id = id
         self.from = from
         self.to = to
         self.label = label
+        self.fromSide = fromSide
+        self.toSide = toSide
+    }
+
+    /// 実際に使う出入りの辺（未指定の側は自動）
+    public func resolvedSides(from a: CGRect, to b: CGRect) -> (from: Side, to: Side) {
+        switch (fromSide, toSide) {
+        case let (f?, t?):
+            return (f, t)
+        case let (f?, nil):
+            return (f, Side.nearest(in: b, to: f.point(in: a)))
+        case let (nil, t?):
+            return (Side.nearest(in: a, to: t.point(in: b)), t)
+        case (nil, nil):
+            let dx = b.midX - a.midX, dy = b.midY - a.midY
+            if abs(dx) >= abs(dy) {
+                return dx >= 0 ? (.right, .left) : (.left, .right)
+            }
+            return dy >= 0 ? (.bottom, .top) : (.top, .bottom)
+        }
+    }
+}
+
+/// ブロックの接続点（上下左右の辺の中点）
+public enum Side: String, Codable, CaseIterable, Sendable {
+    case top, right, bottom, left
+
+    /// y は下向き（画面座標）
+    public func point(in r: CGRect) -> CGPoint {
+        switch self {
+        case .top: return CGPoint(x: r.midX, y: r.minY)
+        case .right: return CGPoint(x: r.maxX, y: r.midY)
+        case .bottom: return CGPoint(x: r.midX, y: r.maxY)
+        case .left: return CGPoint(x: r.minX, y: r.midY)
+        }
+    }
+
+    /// 外向きの単位ベクトル
+    public var normal: CGVector {
+        switch self {
+        case .top: return CGVector(dx: 0, dy: -1)
+        case .right: return CGVector(dx: 1, dy: 0)
+        case .bottom: return CGVector(dx: 0, dy: 1)
+        case .left: return CGVector(dx: -1, dy: 0)
+        }
+    }
+
+    /// p に一番近い接続点の辺
+    public static func nearest(in r: CGRect, to p: CGPoint) -> Side {
+        allCases.min { a, b in
+            let pa = a.point(in: r), pb = b.point(in: r)
+            return hypot(pa.x - p.x, pa.y - p.y) < hypot(pb.x - p.x, pb.y - p.y)
+        }!
+    }
+
+    /// p に一番近い「辺」（矩形の内側に落としたときに、どの辺寄りかで選ぶ）
+    public static func nearestEdge(of r: CGRect, to p: CGPoint) -> Side {
+        let d: [(Side, CGFloat)] = [
+            (.top, abs(p.y - r.minY)), (.bottom, abs(r.maxY - p.y)),
+            (.left, abs(p.x - r.minX)), (.right, abs(r.maxX - p.x)),
+        ]
+        return d.min { $0.1 < $1.1 }!.0
+    }
+}
+
+/// 2つの接続点を結ぶ曲線（3次ベジェ）の制御点
+public struct EdgeCurve: Equatable, Sendable {
+    public var start: CGPoint
+    public var control1: CGPoint
+    public var control2: CGPoint
+    public var end: CGPoint
+
+    /// start から startNormal 方向に出て、end に endNormal の外側から入る曲線
+    public init(start: CGPoint, startNormal: CGVector, end: CGPoint, endNormal: CGVector?, minHandle: CGFloat = 30) {
+        let dist = hypot(end.x - start.x, end.y - start.y)
+        let k = max(minHandle, min(dist * 0.45, minHandle * 5))
+        self.start = start
+        self.end = end
+        control1 = CGPoint(x: start.x + startNormal.dx * k, y: start.y + startNormal.dy * k)
+        if let n = endNormal {
+            control2 = CGPoint(x: end.x + n.dx * k, y: end.y + n.dy * k)
+        } else {
+            control2 = CGPoint(x: (control1.x + end.x) / 2, y: (control1.y + end.y) / 2)
+        }
+    }
+
+    public func point(at t: CGFloat) -> CGPoint {
+        let u = 1 - t
+        let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+        return CGPoint(x: a * start.x + b * control1.x + c * control2.x + d * end.x,
+                       y: a * start.y + b * control1.y + c * control2.y + d * end.y)
+    }
+
+    /// 終点での進行方向（矢じりの向き）
+    public var endAngle: CGFloat {
+        var from = control2
+        if hypot(end.x - from.x, end.y - from.y) < 0.5 { from = control1 }
+        return atan2(end.y - from.y, end.x - from.x)
     }
 }
 

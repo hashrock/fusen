@@ -9,7 +9,8 @@ Usage:
   fusen set <id> [--text t] [--color c] [--x n] [--y n] [--w n] [--h n]
                  [--pin [true|false]] [--top [true|false]]
   fusen rm <id>                          ブロックと、つながる矢印を削除
-  fusen connect <from> <to> [--label l]  矢印を追加
+  fusen connect <from> <to> [--label l] [--from-side s] [--to-side s]
+                                         矢印を追加（s: top/right/bottom/left、省略時は自動）
   fusen disconnect <edge-id> | <from> <to>
   fusen link <id> <github|folder|herdr|url> <target> [--title t]
   fusen unlink <id> <link-id>
@@ -60,8 +61,12 @@ fusen rm <id>         # つながる矢印も消える
 
 ```sh
 fusen connect <from> <to> --label "次"
+fusen connect <from> <to> --from-side bottom --to-side top   # 縦につなぐ
 fusen disconnect <edge-id>        # または fusen disconnect <from> <to>
 ```
+
+矢印はブロックの上下左右の接続点どうしを曲線で結ぶ。辺（top/right/bottom/left）を省略すると
+位置関係から自動で選ぶ。既存の接続に connect し直すと辺・ラベルを更新できる。
 
 ## 紐付け
 

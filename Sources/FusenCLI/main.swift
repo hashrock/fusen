@@ -20,6 +20,7 @@ struct Parsed {
         "x": "x", "y": "y", "w": "width", "width": "width", "h": "height", "height": "height",
         "pin": "pinned", "top": "always_on_top",
         "label": "label", "title": "title", "json": "json",
+        "from-side": "from_side", "to-side": "to_side",
     ]
 
     init(_ args: ArraySlice<String>) {

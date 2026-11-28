@@ -5,16 +5,18 @@ struct BlockView: View {
     let model: BoardModel
     let block: Block
     let onSelect: () -> Void
-    let onLinkDrag: (CGPoint) -> Void
-    let onLinkEnd: (CGPoint) -> Void
+    let onLinkDrag: (Side, CGPoint) -> Void
+    let onLinkEnd: (Side, CGPoint) -> Void
 
     @State private var moveStart: CGPoint?
     @State private var sizeStart: CGSize?
     @State private var draft = ""
     @FocusState private var textFocused: Bool
+    @State private var hovering = false
 
     private var isSelected: Bool { model.selection.contains(block.id) }
     private var isEditing: Bool { model.editingID == block.id }
+    private var showPorts: Bool { (isSelected || hovering) && !isEditing }
     /// ズーム倍率。サイズ・文字・余白にこれを掛けて描く（scaleEffect だと編集中の TextField が追従しないため）
     private var z: CGFloat { model.zoom }
     private var viewFrame: CGRect { model.toView(block.frame) }
@@ -43,9 +45,12 @@ struct BlockView: View {
             .overlay(alignment: .bottomTrailing) {
                 if isSelected && !isEditing { resizeHandle }
             }
-            .overlay(alignment: .trailing) {
-                if isSelected && !isEditing { connectHandle.offset(x: 10) }
-            }
+            // 接続点（上下左右）。選択中かホバー中に出す
+            .overlay(alignment: .top) { if showPorts { portHandle(.top).offset(y: -12) } }
+            .overlay(alignment: .trailing) { if showPorts { portHandle(.right).offset(x: 12) } }
+            .overlay(alignment: .bottom) { if showPorts { portHandle(.bottom).offset(y: 12) } }
+            .overlay(alignment: .leading) { if showPorts { portHandle(.left).offset(x: -12) } }
+            .onHover { hovering = $0 }
             .environment(\.colorScheme, .light)
             .gesture(moveGesture, including: isEditing ? .subviews : .all)
             .onTapGesture(count: 2) {
@@ -114,17 +119,17 @@ struct BlockView: View {
             .onEnded { _ in moveStart = nil }
     }
 
-    private var connectHandle: some View {
+    private func portHandle(_ side: Side) -> some View {
         Circle()
             .fill(Color.accentColor)
-            .frame(width: 12, height: 12)
+            .frame(width: 10, height: 10)
             .overlay(Circle().stroke(.white, lineWidth: 2))
-            .padding(6)
+            .padding(7)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .named("canvas"))
-                    .onChanged { onLinkDrag($0.location) }
-                    .onEnded { onLinkEnd($0.location) }
+                    .onChanged { onLinkDrag(side, $0.location) }
+                    .onEnded { onLinkEnd(side, $0.location) }
             )
             .help("ドラッグして別のブロックに接続")
     }
@@ -160,21 +165,62 @@ struct LinkChips: View {
     var body: some View {
         if !links.isEmpty {
             HStack(spacing: 4 * scale) {
-                ForEach(links) { link in
-                    Button { LinkActions.open(link) } label: {
-                        Label(link.displayName, systemImage: link.kind.symbol)
-                            .labelStyle(.titleAndIcon)
-                            .font(.system(size: 10 * scale, weight: .medium))
-                            .lineLimit(1)
-                            .padding(.horizontal, 6 * scale)
-                            .padding(.vertical, 2 * scale)
-                            .background(Capsule().fill(Color.black.opacity(0.08)))
-                            .foregroundStyle(Color.black.opacity(0.75))
-                    }
-                    .buttonStyle(.plain)
-                    .help(link.kind == .herdr ? "クリックで `hc attach \(link.target)` をコピー" : link.target)
-                }
+                ForEach(links) { LinkChip(link: $0, scale: scale) }
             }
+        }
+    }
+}
+
+struct LinkChip: View {
+    let link: BlockLink
+    let scale: CGFloat
+
+    private var ref: GitHubRef? { link.kind == .github ? GitHubRef(link.target) : nil }
+
+    private var entry: GitHubStatusStore.Entry? {
+        ref.flatMap { GitHubStatusStore.shared.entry(for: $0) }
+    }
+
+    private var status: GitHubItemStatus? {
+        if case .loaded(let s, _)? = entry { return s }
+        return nil
+    }
+
+    var body: some View {
+        Button { LinkActions.open(link) } label: {
+            Label(link.displayName, systemImage: status?.symbol ?? link.kind.symbol)
+                .labelStyle(.titleAndIcon)
+                .font(.system(size: 10 * scale, weight: .medium))
+                .lineLimit(1)
+                .padding(.horizontal, 6 * scale)
+                .padding(.vertical, 2 * scale)
+                .background(Capsule().fill(status.map { $0.color.opacity(0.16) } ?? Color.black.opacity(0.08)))
+                .foregroundStyle(status?.color ?? Color.black.opacity(0.75))
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .task(id: link.target) {
+            // 表示中は定期的に状態を確認する（実際の取得は GitHubStatusStore.maxAge ごと）
+            guard let ref else { return }
+            while !Task.isCancelled {
+                GitHubStatusStore.shared.ensure(ref)
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
+    private var helpText: String {
+        switch link.kind {
+        case .herdr:
+            return "クリックで `hc attach \(link.target)` をコピー"
+        case .github:
+            switch entry {
+            case .loaded(let s, _)?: return "\(s.isPull ? "PR" : "Issue") \(s.label): \(s.title)\n\(link.target)"
+            case .failed(let msg, _)?: return "状態を取得できませんでした: \(msg)\n\(link.target)"
+            case nil: return link.target
+            }
+        default:
+            return link.target
         }
     }
 }

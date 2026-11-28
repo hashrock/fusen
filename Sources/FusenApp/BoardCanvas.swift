@@ -14,6 +14,7 @@ struct BoardCanvas: View {
 
     struct LinkDrag: Equatable {
         var from: String
+        var fromSide: Side
         /// キャンバス（ビュー）座標
         var point: CGPoint
     }
@@ -38,7 +39,7 @@ struct BoardCanvas: View {
                         focused = true
                     })
 
-                EdgeLayer(model: model, linkDrag: linkDrag)
+                EdgeLayer(model: model, linkDrag: nil)
                     .allowsHitTesting(false)
 
                 ForEach(model.board.blocks) { block in
@@ -46,10 +47,15 @@ struct BoardCanvas: View {
                         model: model,
                         block: block,
                         onSelect: { focused = true },
-                        onLinkDrag: { linkDrag = LinkDrag(from: block.id, point: $0) },
-                        onLinkEnd: { endLink(from: block.id, at: $0) }
+                        onLinkDrag: { side, p in linkDrag = LinkDrag(from: block.id, fromSide: side, point: p) },
+                        onLinkEnd: { side, p in endLink(from: block.id, side: side, at: p) }
                     )
                 }
+
+                // 接続ドラッグ中のプレビューは、吸着先の接続点が隠れないようカードより上に描く
+                // （ドラッグ中にビュー構造を変えると描画が遅れるので、常に置いておく）
+                EdgeLayer(model: model, linkDrag: linkDrag, previewOnly: true)
+                    .allowsHitTesting(false)
             }
             .coordinateSpace(.named("canvas"))
             .background(CanvasEventCatcher(model: model))
@@ -75,10 +81,10 @@ struct BoardCanvas: View {
             .onEnded { _ in panStart = nil }
     }
 
-    private func endLink(from: String, at point: CGPoint) {
+    private func endLink(from: String, side: Side, at point: CGPoint) {
         linkDrag = nil
-        if let target = model.block(atView: point), target.id != from {
-            model.connect(from, target.id)
+        if let target = model.portTarget(atView: point, excluding: from) {
+            model.connect(from, target.block.id, fromSide: side, toSide: target.side)
         }
     }
 }
@@ -241,9 +247,11 @@ struct CanvasEventCatcher: NSViewRepresentable {
 
 // MARK: - 接続線
 
+/// 矢印。ブロックの上下左右の接続点どうしを3次ベジェで結ぶ。
 struct EdgeLayer: View {
     let model: BoardModel
     let linkDrag: BoardCanvas.LinkDrag?
+    var previewOnly = false
 
     var body: some View {
         let board = model.board
@@ -252,52 +260,67 @@ struct EdgeLayer: View {
             uniquingKeysWith: { a, _ in a }
         )
         let zoom = model.zoom
+        let target = linkDrag.flatMap { model.portTarget(atView: $0.point, excluding: $0.from) }
         Canvas { ctx, _ in
             let color = Color.primary.opacity(0.55)
-            for edge in board.edges {
+            for edge in previewOnly ? [] : board.edges {
                 guard let a = rects[edge.from], let b = rects[edge.to] else { continue }
-                let p1 = boundaryPoint(of: a, toward: CGPoint(x: b.midX, y: b.midY))
-                let p2 = boundaryPoint(of: b, toward: CGPoint(x: a.midX, y: a.midY))
-                drawArrow(ctx, from: p1, to: p2, color: color, dashed: false, zoom: zoom)
+                let sides = edge.resolvedSides(from: a, to: b)
+                let curve = EdgeCurve(start: sides.from.point(in: a), startNormal: sides.from.normal,
+                                      end: sides.to.point(in: b), endNormal: sides.to.normal,
+                                      minHandle: 30 * zoom)
+                drawArrow(ctx, curve, color: color, dashed: false, zoom: zoom)
                 if let label = edge.label, !label.isEmpty {
-                    let mid = CGPoint(x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 - 8 * zoom)
-                    ctx.draw(Text(label).font(.system(size: 11 * zoom)).foregroundStyle(.secondary), at: mid)
+                    let mid = curve.point(at: 0.5)
+                    let text = ctx.resolve(Text(label).font(.system(size: 11 * zoom)).foregroundStyle(.secondary))
+                    let size = text.measure(in: CGSize(width: 400, height: 100))
+                    let bg = CGRect(x: mid.x - size.width / 2 - 4, y: mid.y - size.height / 2 - 1,
+                                    width: size.width + 8, height: size.height + 2)
+                    ctx.fill(Path(roundedRect: bg, cornerRadius: 4), with: .color(Color(nsColor: .textBackgroundColor)))
+                    ctx.draw(text, at: mid)
                 }
             }
+
+            // 接続ドラッグ中のプレビュー
             if let d = linkDrag, let a = rects[d.from] {
-                let p1 = boundaryPoint(of: a, toward: d.point)
-                drawArrow(ctx, from: p1, to: d.point, color: .accentColor, dashed: true, zoom: zoom)
+                let start = d.fromSide.point(in: a)
+                let curve: EdgeCurve
+                if let t = target, let b = rects[t.block.id] {
+                    // 接続先の候補ブロックの接続点を表示し、入る辺に吸着させる
+                    for side in Side.allCases {
+                        let p = side.point(in: b)
+                        let r: CGFloat = side == t.side ? 6 : 4
+                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
+                                 with: .color(side == t.side ? .accentColor : .accentColor.opacity(0.4)))
+                    }
+                    curve = EdgeCurve(start: start, startNormal: d.fromSide.normal,
+                                      end: t.side.point(in: b), endNormal: t.side.normal, minHandle: 30 * zoom)
+                } else {
+                    curve = EdgeCurve(start: start, startNormal: d.fromSide.normal,
+                                      end: d.point, endNormal: nil, minHandle: 30 * zoom)
+                }
+                drawArrow(ctx, curve, color: .accentColor, dashed: true, zoom: zoom)
             }
         }
     }
 
-    /// 矩形の中心から p へ向かう線と、矩形の辺との交点
-    private func boundaryPoint(of r: CGRect, toward p: CGPoint) -> CGPoint {
-        let c = CGPoint(x: r.midX, y: r.midY)
-        let dx = p.x - c.x, dy = p.y - c.y
-        if dx == 0 && dy == 0 { return c }
-        let sx = dx != 0 ? (r.width / 2) / abs(dx) : .infinity
-        let sy = dy != 0 ? (r.height / 2) / abs(dy) : .infinity
-        let s = min(sx, sy)
-        return CGPoint(x: c.x + dx * s, y: c.y + dy * s)
-    }
-
-    private func drawArrow(_ ctx: GraphicsContext, from p1: CGPoint, to p2: CGPoint,
-                           color: Color, dashed: Bool, zoom: CGFloat) {
+    private func drawArrow(_ ctx: GraphicsContext, _ c: EdgeCurve, color: Color, dashed: Bool, zoom: CGFloat) {
         let scale = min(max(zoom, 0.5), 2)
+        let len: CGFloat = 10 * scale
+        let angle = c.endAngle
+        // 線は矢じりの根元までにして、先端が太らないようにする
+        let base = CGPoint(x: c.end.x - cos(angle) * len * 0.8, y: c.end.y - sin(angle) * len * 0.8)
         var line = Path()
-        line.move(to: p1)
-        line.addLine(to: p2)
+        line.move(to: c.start)
+        line.addCurve(to: base, control1: c.control1, control2: c.control2)
         ctx.stroke(line, with: .color(color),
                    style: StrokeStyle(lineWidth: 1.5 * scale, lineCap: .round, dash: dashed ? [5, 4] : []))
 
-        let angle = atan2(p2.y - p1.y, p2.x - p1.x)
-        let len: CGFloat = 10 * scale
         let spread = CGFloat.pi / 7
         var head = Path()
-        head.move(to: p2)
-        head.addLine(to: CGPoint(x: p2.x - len * cos(angle - spread), y: p2.y - len * sin(angle - spread)))
-        head.addLine(to: CGPoint(x: p2.x - len * cos(angle + spread), y: p2.y - len * sin(angle + spread)))
+        head.move(to: c.end)
+        head.addLine(to: CGPoint(x: c.end.x - len * cos(angle - spread), y: c.end.y - len * sin(angle - spread)))
+        head.addLine(to: CGPoint(x: c.end.x - len * cos(angle + spread), y: c.end.y - len * sin(angle + spread)))
         head.closeSubpath()
         ctx.fill(head, with: .color(color))
     }
