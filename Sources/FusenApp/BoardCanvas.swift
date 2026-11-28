@@ -24,14 +24,17 @@ struct BoardCanvas: View {
                     .gesture(panGesture)
                     .onTapGesture(count: 2, coordinateSpace: .named("canvas")) { loc in
                         let id = model.addBlock(centeredAt: toBoard(loc))
-                        model.selection = [id]
-                        model.editingID = id
+                        // 同じクリックで下の選択解除（simultaneousGesture）も走るので、その後に選択・編集を始める
+                        DispatchQueue.main.async {
+                            model.selection = [id]
+                            model.editingID = id
+                        }
                     }
-                    .onTapGesture {
+                    .simultaneousGesture(TapGesture().onEnded {
                         model.selection = []
                         model.editingID = nil
                         focused = true
-                    }
+                    })
 
                 EdgeLayer(board: model.board, pan: pan, linkDrag: linkDrag)
                     .allowsHitTesting(false)

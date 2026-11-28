@@ -1,26 +1,46 @@
 import Foundation
-import FusenCore
 
-struct ToolError: Error, LocalizedError {
-    let message: String
-    init(_ message: String) { self.message = message }
-    var errorDescription: String? { message }
+// CLI（fusen add など）と MCP（tools/call）で共有する操作。
+// 引数は JSON 由来（NSNumber / Bool）でも CLI 由来（文字列）でも受け付ける。
+
+public struct ToolError: Error, LocalizedError {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
 }
 
-struct Args {
-    let raw: [String: Any]
+public struct Args {
+    public let raw: [String: Any]
 
-    func string(_ key: String) -> String? { raw[key] as? String }
-    func double(_ key: String) -> Double? { (raw[key] as? NSNumber)?.doubleValue }
-    func bool(_ key: String) -> Bool? { raw[key] as? Bool }
-    var board: String { string("board") ?? "default" }
+    public init(raw: [String: Any]) { self.raw = raw }
 
-    func require(_ key: String) throws -> String {
+    public func string(_ key: String) -> String? { raw[key] as? String }
+
+    public func double(_ key: String) throws -> Double? {
+        guard let v = raw[key] else { return nil }
+        if let n = v as? NSNumber { return n.doubleValue }
+        if let s = v as? String, let d = Double(s) { return d }
+        throw ToolError("\(key) は数値で指定してください")
+    }
+
+    public func bool(_ key: String) throws -> Bool? {
+        guard let v = raw[key] else { return nil }
+        if let b = v as? Bool { return b }
+        switch (v as? String)?.lowercased() {
+        case "true", "yes", "1", "on": return true
+        case "false", "no", "0", "off": return false
+        default: throw ToolError("\(key) は true / false で指定してください")
+        }
+    }
+
+    public var board: String { string("board") ?? "default" }
+
+    public func require(_ key: String) throws -> String {
         guard let v = string(key), !v.isEmpty else { throw ToolError("引数 \(key) が必要です") }
         return v
     }
 
-    func color() throws -> BlockColor? {
+    public func color() throws -> BlockColor? {
         guard let s = string("color") else { return nil }
         guard let c = BlockColor(rawValue: s) else {
             throw ToolError("color は \(BlockColor.allCases.map(\.rawValue).joined(separator: ", ")) のいずれか")
@@ -29,10 +49,10 @@ struct Args {
     }
 }
 
-enum Tools {
-    // MARK: 定義
+public enum Tools {
+    // MARK: 定義（MCP の tools/list）
 
-    static var definitions: [[String: Any]] {
+    public static var definitions: [[String: Any]] {
         let board: [String: Any] = ["type": "string", "description": "ボードID（省略時 default）"]
         let color: [String: Any] = ["type": "string", "enum": BlockColor.allCases.map(\.rawValue)]
         func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
@@ -41,7 +61,10 @@ enum Tools {
 
         return [
             tool("list_boards", "ボードの一覧を返す。", [:]),
-            tool("read_board", "ボードの全ブロック・接続・リンクをJSONで返す。", ["board": board]),
+            tool("read_board", "ボードの全ブロック・接続・リンクをIDつきで返す。編集前に必ず読む。", [
+                "board": board,
+                "format": ["type": "string", "enum": ["outline", "json"], "description": "既定 outline"],
+            ]),
             tool("add_block", "ブロック（付箋）を追加し、そのIDを返す。座標を省略すると最後のブロックの右隣に置く。", [
                 "board": board,
                 "text": str("本文"),
@@ -89,7 +112,7 @@ enum Tools {
 
     // MARK: 実行
 
-    static func call(_ name: String, _ a: Args) throws -> String {
+    public static func call(_ name: String, _ a: Args, store: BoardStore) throws -> String {
         switch name {
         case "list_boards":
             let lines = store.listBoardIDs().map { id -> String in
@@ -100,18 +123,24 @@ enum Tools {
 
         case "read_board":
             let b = try store.loadOrCreate(a.board)
-            return String(decoding: try BoardStore.encode(b), as: UTF8.self)
+            if a.string("format") == "json" {
+                return String(decoding: try BoardStore.encode(b), as: UTF8.self)
+            }
+            return outline(b)
 
         case "add_block":
             let text = a.string("text") ?? ""
             let color = try a.color()
+            let x = try a.double("x"), y = try a.double("y")
+            let w = try a.double("width"), h = try a.double("height")
+            let pinned = try a.bool("pinned")
             let id = try store.update(a.board) { b -> String in
                 let pos = b.nextFreePosition()
-                var blk = Block(text: text, x: a.double("x") ?? pos.x, y: a.double("y") ?? pos.y)
-                if let w = a.double("width") { blk.width = w }
-                if let h = a.double("height") { blk.height = h }
+                var blk = Block(text: text, x: x ?? pos.x, y: y ?? pos.y)
+                if let w { blk.width = w }
+                if let h { blk.height = h }
                 if let color { blk.color = color }
-                if let p = a.bool("pinned") { blk.pinned = p }
+                if let pinned { blk.pinned = pinned }
                 b.blocks.append(blk)
                 return blk.id
             }
@@ -120,16 +149,19 @@ enum Tools {
         case "update_block":
             let id = try a.require("id")
             let color = try a.color()
+            let x = try a.double("x"), y = try a.double("y")
+            let w = try a.double("width"), h = try a.double("height")
+            let pinned = try a.bool("pinned"), top = try a.bool("always_on_top")
             try store.update(a.board) { b in
                 guard let i = b.index(of: id) else { throw ToolError("ブロック \(id) が見つかりません") }
                 if let v = a.string("text") { b.blocks[i].text = v }
-                if let v = a.double("x") { b.blocks[i].x = v }
-                if let v = a.double("y") { b.blocks[i].y = v }
-                if let v = a.double("width") { b.blocks[i].width = v }
-                if let v = a.double("height") { b.blocks[i].height = v }
+                if let x { b.blocks[i].x = x }
+                if let y { b.blocks[i].y = y }
+                if let w { b.blocks[i].width = w }
+                if let h { b.blocks[i].height = h }
                 if let color { b.blocks[i].color = color }
-                if let v = a.bool("pinned") { b.blocks[i].pinned = v }
-                if let v = a.bool("always_on_top") { b.blocks[i].alwaysOnTop = v }
+                if let pinned { b.blocks[i].pinned = pinned }
+                if let top { b.blocks[i].alwaysOnTop = top }
             }
             return "updated block \(id)"
 
@@ -188,5 +220,33 @@ enum Tools {
         default:
             throw ToolError("unknown tool: \(name)")
         }
+    }
+
+    // MARK: 表示
+
+    /// 人間とエージェント向けの読みやすいボード表示（IDつき）
+    public static func outline(_ b: Board) -> String {
+        func oneLine(_ s: String) -> String {
+            s.isEmpty ? "(空)" : s.replacingOccurrences(of: "\n", with: " / ")
+        }
+        var lines = ["\(b.id) (\(b.name)) — \(b.blocks.count) blocks, \(b.edges.count) edges"]
+        for blk in b.blocks {
+            var flags = [blk.color.rawValue, "\(Int(blk.x)),\(Int(blk.y)) \(Int(blk.width))x\(Int(blk.height))"]
+            if blk.pinned { flags.append(blk.alwaysOnTop ? "pinned, top" : "pinned") }
+            lines.append("[\(blk.id)] \(oneLine(blk.text))  (\(flags.joined(separator: ", ")))")
+            for l in blk.links {
+                lines.append("    link [\(l.id)] \(l.kind.rawValue): \(l.target)\(l.title.map { " 「\($0)」" } ?? "")")
+            }
+        }
+        if !b.edges.isEmpty {
+            lines.append("edges:")
+            for e in b.edges {
+                let from = b.block(e.from).map { oneLine($0.text) } ?? "?"
+                let to = b.block(e.to).map { oneLine($0.text) } ?? "?"
+                let label = e.label.map { " 「\($0)」" } ?? ""
+                lines.append("  [\(e.id)] \(e.from) \(from) → \(e.to) \(to)\(label)")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 }

@@ -16,6 +16,10 @@ struct FusenApp: App {
         MenuBarExtra("Fusen", systemImage: "note.text") {
             MenuContent()
         }
+
+        Settings {
+            SettingsView()
+        }
     }
 }
 
@@ -47,6 +51,7 @@ struct MenuContent: View {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
+        SettingsLink { Text("設定…") }
         Divider()
         Button("Fusen を終了") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
@@ -55,8 +60,15 @@ struct MenuContent: View {
 
 struct BoardCommands: Commands {
     let model: BoardModel
+    @Environment(\.openSettings) private var openSettings
 
     var body: some Commands {
+        CommandGroup(after: .appSettings) {
+            Button("コマンドラインツールをインストール…") {
+                openSettings()
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button("新しいブロック") { model.addBlockAtCenter() }
                 .keyboardShortcut("n")

@@ -5,15 +5,15 @@
 - ボード上にブロック（付箋）を置き、矢印でつなぐ
 - ブロックをピン留めすると、デスクトップに付箋として残る（全Spaces表示・最前面も可）
 - ブロックに GitHub Issue/PR・ローカルフォルダ・herdr ターミナル・URL を紐付けられる
-- MCP サーバー `fusen-mcp` から操作できる
+- CLI `fusen` と MCP サーバー（`fusen mcp`）から操作できる。`fusen --skill` でエージェント向けの使い方を出力
 
 ## 構成
 
 ```
 Sources/
-  FusenCore/   モデルとJSON保存（アプリとMCPで共有）
+  FusenCore/   モデル・JSON保存・操作（Tools）。アプリ/CLI/MCP で共有
   FusenApp/    SwiftUI アプリ本体 + 付箋ウィンドウ（NSPanel）
-  FusenMCP/    stdio MCP サーバー
+  FusenCLI/    CLI `fusen`（サブコマンド・--skill・mcp）
 ```
 
 データは `~/.fusen/boards/{id}.json`（`FUSEN_HOME` で変更可）。
@@ -22,8 +22,14 @@ Sources/
 ## 使い方
 
 ```sh
-swift run Fusen          # 開発用に起動
+swift run FusenApp       # 開発用に起動
 ./scripts/bundle.sh      # build/Fusen.app を作成
+./scripts/install.sh     # 上に加えて ~/.local/bin/fusen をリンク
+```
+
+CLI はアプリの「設定… > コマンドライン」（または アプリメニュー > コマンドラインツールをインストール…）からもインストールできる。
+
+```sh
 swift test
 ```
 
@@ -38,11 +44,14 @@ swift test
 | ⇧⌘P / 右クリック | デスクトップにピン留め |
 | 付箋の閉じるボタン | ピン留め解除（ブロックは残る） |
 
-## MCP
+## CLI / MCP
 
 ```sh
-swift build -c release
-claude mcp add fusen -- "$(pwd)/.build/release/fusen-mcp"
+fusen --help
+fusen --skill                         # エージェント向けの使い方（Markdown）
+fusen add "API 設計" --color blue
+fusen show
+claude mcp add fusen -- fusen mcp
 ```
 
-ツール: `list_boards` `read_board` `add_block` `update_block` `delete_block` `connect` `disconnect` `add_link` `remove_link`
+MCP ツール: `list_boards` `read_board` `add_block` `update_block` `delete_block` `connect` `disconnect` `add_link` `remove_link`

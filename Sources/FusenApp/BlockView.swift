@@ -49,11 +49,12 @@ struct BlockView: View {
                 model.selection = [block.id]
                 model.editingID = block.id
             }
-            .onTapGesture {
+            // onTapGesture だとダブルクリック判定の待ち（約0.5秒）が入るので、同時認識で即座に選択する
+            .simultaneousGesture(TapGesture().onEnded {
                 if model.editingID != block.id { model.editingID = nil }
                 model.selection = [block.id]
                 onSelect()
-            }
+            })
             .contextMenu { BlockMenu(model: model, block: block) }
             .onChange(of: isEditing) { was, now in
                 // 編集終了時（Enter・Esc・他所をクリック・別ブロックを編集）にテキストを確定
