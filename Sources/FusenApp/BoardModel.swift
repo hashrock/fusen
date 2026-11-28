@@ -64,9 +64,14 @@ final class BoardModel: Identifiable {
 
     // MARK: 描画順・当たり判定
 
-    /// 背面から描くグループ（大きいものほど奥）
+    /// 背面から描くグループ（親が奥、子が手前）
     var groupsBackToFront: [Block] {
-        board.blocks.filter(\.isGroup).sorted { $0.area > $1.area }
+        let board = board
+        let depth = Dictionary(board.blocks.filter(\.isGroup).map { ($0.id, board.depth(of: $0.id)) },
+                               uniquingKeysWith: { a, _ in a })
+        return board.blocks.filter(\.isGroup).sorted {
+            (depth[$0.id] ?? 0, -$0.area) < (depth[$1.id] ?? 0, -$1.area)
+        }
     }
 
     var notes: [Block] {
@@ -142,10 +147,19 @@ final class BoardModel: Identifiable {
         mutate { $0.name = n }
     }
 
+    /// 置いた位置にあるグループの子として追加する
     @discardableResult
     func addBlock(centeredAt p: CGPoint, text: String = "") -> String {
-        let block = Block(text: text, x: (p.x - 80).rounded(), y: (p.y - 50).rounded())
-        mutate { $0.blocks.append(block) }
+        insert(Block(text: text, x: (p.x - 80).rounded(), y: (p.y - 50).rounded()))
+    }
+
+    @discardableResult
+    func insert(_ block: Block) -> String {
+        mutate { b in
+            b.blocks.append(block)
+            let parent = b.geometricParent(of: block.id)?.id
+            b.setParent(block.id, to: parent)
+        }
         return block.id
     }
 
@@ -180,6 +194,22 @@ final class BoardModel: Identifiable {
         return result
     }
 
+    /// 移動の終わり: 落とした位置から親を決め直す（一緒に動いた子孫はそのまま）
+    func finishMove(_ starts: [String: CGPoint]) {
+        let moved = Set(starts.keys)
+        mutate { b in
+            // 動かしたものの中で一番上のもの（親が一緒に動いていないもの）だけ
+            let roots = moved.filter { id in b.parentGroup(of: id).map { !moved.contains($0.id) } ?? true }
+            for id in roots {
+                let exclude = Set(b.descendants(of: id).map(\.id)).union(moved)
+                let newParent = b.geometricParent(of: id, excluding: exclude)?.id
+                if b.parentGroup(of: id)?.id != newParent {
+                    b.setParent(id, to: newParent)
+                }
+            }
+        }
+    }
+
     func move(_ starts: [String: CGPoint], by d: CGSize) {
         mutate { b in
             for (id, s) in starts {
@@ -206,9 +236,13 @@ final class BoardModel: Identifiable {
 
     func addGroupAtCenter() {
         let c = visibleCenter
+        addGroup(centeredAt: c)
+    }
+
+    func addGroup(centeredAt c: CGPoint) {
         let g = Block(text: "グループ", x: (c.x - 160).rounded(), y: (c.y - 120).rounded(),
                       width: 320, height: 240, color: .gray, kind: .group)
-        mutate { $0.blocks.insert(g, at: 0) }
+        insert(g)
         selection = [g.id]
         editingID = g.id
     }
@@ -217,6 +251,75 @@ final class BoardModel: Identifiable {
     func deleteGroupWithMembers(_ id: String) {
         let ids = Set(board.members(of: id).map(\.id) + [id])
         delete(ids)
+    }
+
+    // MARK: ツリー（サイドバー）からの操作
+
+    /// サイドバーでのドロップ。グループの上ならその中へ、ノートの上ならその前へ（タスクはそのノートへ）、
+    /// タスクの上ならその前へ。
+    @discardableResult
+    func outlineMove(_ id: String, onto target: String, kind: OutlineSidebar.Row.Kind, owner: String?) -> Bool {
+        var ok = false
+        let isTask = board.blocks.contains { $0.tasks.contains { $0.id == id } }
+        mutate { b in
+            if isTask {
+                switch kind {
+                case .note: ok = b.moveTask(id, to: target)
+                case .task: if let owner { ok = b.moveTask(id, to: owner, before: target) }
+                case .group: ok = false
+                }
+                return
+            }
+            switch kind {
+            case .group:
+                guard b.parentGroup(of: id)?.id != target else { return }
+                ok = b.setParent(id, to: target)
+                if ok { Layout.place(&b, ids: [id], in: target) }
+            case .note:
+                guard let changed = b.moveBlock(id, before: target) else { return }
+                ok = true
+                if changed { Layout.place(&b, ids: [id], in: b.parentGroup(of: target)?.id) }
+            case .task:
+                ok = false
+            }
+        }
+        return ok
+    }
+
+    func moveToTopLevel(_ ids: [String]) {
+        mutate { b in
+            let moving = ids.filter { b.block($0) != nil && b.parentGroup(of: $0) != nil }
+            for id in moving { b.setParent(id, to: nil) }
+            Layout.place(&b, ids: moving, in: nil)
+        }
+    }
+
+    func addNote(in group: String) {
+        var created: String?
+        mutate { b in
+            let n = Block(text: "", parent: group)
+            b.blocks.append(n)
+            Layout.place(&b, ids: [n.id], in: group)
+            created = n.id
+        }
+        if let id = created {
+            selection = [id]
+            editingID = id
+            reveal(id)
+        }
+    }
+
+    /// キャンバスの外にあれば、中央に来るようにスクロールする
+    func reveal(_ id: String) {
+        guard let b = board.block(id) else { return }
+        let r = toView(b.frame)
+        let visible = CGRect(origin: .zero, size: viewSize).insetBy(dx: 20, dy: 20)
+        guard !visible.contains(r) else { return }
+        pan = CGSize(width: viewSize.width / 2 - b.center.x * zoom, height: viewSize.height / 2 - b.center.y * zoom)
+    }
+
+    func autoLayout(_ group: String?) {
+        mutate { Layout.layout(&$0, container: group) }
     }
 
     // MARK: タスク

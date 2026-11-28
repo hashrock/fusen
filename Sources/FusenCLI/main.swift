@@ -16,11 +16,11 @@ struct Parsed {
 
     /// CLI のオプション名 → ツール引数名
     static let aliases: [String: String] = [
-        "board": "board", "text": "text", "color": "color",
-        "x": "x", "y": "y", "w": "width", "width": "width", "h": "height", "height": "height",
-        "pin": "pinned", "top": "always_on_top",
-        "label": "label", "title": "title", "json": "json",
-        "from-side": "from_side", "to-side": "to_side",
+        "board": "board", "json": "json",
+        "in": "in", "into": "into", "group": "group", "deep": "deep",
+        "text": "text", "color": "color", "label": "label", "link": "link",
+        "pin": "pinned", "top": "always_on_top", "done": "done",
+        "at": "at", "size": "size", "sides": "sides",
     ]
 
     init(_ args: ArraySlice<String>) {
@@ -82,6 +82,9 @@ let argv = CommandLine.arguments.dropFirst()
 let command = argv.first
 let p = Parsed(argv.dropFirst())
 
+/// 値なしで付けたオプション（--group など）は "true" になる
+func flag(_ key: String) -> Bool { p.options[key] == "true" }
+
 switch command {
 case nil:
     openApp()
@@ -96,36 +99,32 @@ case "mcp":
 case "ls":
     run("list_boards", p)
 case "show":
-    run("read_board", p, ["format": p.options["json"] == "true" ? "json" : "outline"])
+    run("read_board", p, ["format": flag("json") ? "json" : "outline"])
+case "apply":
+    // fusen apply [file|-]  アウトラインを反映（省略時は標準入力）
+    let source = p.positional.first ?? "-"
+    let text: String
+    if source == "-" {
+        text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+    } else {
+        guard let t = try? String(contentsOfFile: (source as NSString).expandingTildeInPath, encoding: .utf8) else {
+            fail("\(source) を読めません")
+        }
+        text = t
+    }
+    run("apply_outline", p, ["outline": text])
 case "add":
-    run("add_block", p, ["text": p.arg(0, "テキスト")])
+    run("add", p, ["text": p.arg(0, "テキスト")])
 case "set":
-    run("update_block", p, ["id": p.arg(0, "ブロックID")])
+    _ = p.arg(0, "対象の ID か名前")
+    run("set", p, ["refs": p.positional])
 case "rm":
-    run("delete_block", p, ["id": p.arg(0, "ブロックID")])
+    _ = p.arg(0, "対象の ID か名前")
+    run("remove", p, ["refs": p.positional])
 case "connect":
-    run("connect", p, ["from": p.arg(0, "始点ブロックID"), "to": p.arg(1, "終点ブロックID")])
-case "disconnect":
-    if p.positional.count >= 2 {
-        run("disconnect", p, ["from": p.positional[0], "to": p.positional[1]])
-    }
-    run("disconnect", p, ["edge_id": p.arg(0, "接続ID")])
-case "group":
-    // fusen group <title> [block-id...]
-    run("add_group", p, ["title": p.arg(0, "タイトル"), "block_ids": Array(p.positional.dropFirst())])
-case "task":
-    // fusen task add|done|undone|rm ...
-    switch p.arg(0, "サブコマンド（add / done / undone / rm）") {
-    case "add": run("add_task", p, ["block_id": p.arg(1, "ブロックID"), "text": p.arg(2, "タスク")])
-    case "done": run("update_task", p, ["block_id": p.arg(1, "ブロックID"), "task_id": p.arg(2, "タスクID"), "done": true])
-    case "undone": run("update_task", p, ["block_id": p.arg(1, "ブロックID"), "task_id": p.arg(2, "タスクID"), "done": false])
-    case "rm": run("remove_task", p, ["block_id": p.arg(1, "ブロックID"), "task_id": p.arg(2, "タスクID")])
-    case let other: fail("不明なサブコマンド task \(other)（add / done / undone / rm）")
-    }
-case "link":
-    run("add_link", p, ["block_id": p.arg(0, "ブロックID"), "kind": p.arg(1, "種類"), "target": p.arg(2, "リンク先")])
-case "unlink":
-    run("remove_link", p, ["block_id": p.arg(0, "ブロックID"), "link_id": p.arg(1, "リンクID")])
+    run("connect", p, ["from": p.arg(0, "始点"), "to": p.arg(1, "終点")])
+case "layout":
+    run("layout", p, p.positional.first.map { ["ref": $0] } ?? [:])
 case let other?:
     fail("不明なコマンド \(other)（fusen --help）")
 }

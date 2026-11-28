@@ -13,15 +13,20 @@ public struct Board: Codable, Equatable, Sendable {
     public var name: String
     public var blocks: [Block]
     public var edges: [Edge]
+    /// 1: グループの所属を位置で判定（旧） / 2: Block.parent に記録
+    public var version: Int
+
+    public static let currentVersion = 2
 
     public init(id: String, name: String, blocks: [Block] = [], edges: [Edge] = []) {
         self.id = id
         self.name = name
         self.blocks = blocks
         self.edges = edges
+        version = Self.currentVersion
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, blocks, edges }
+    enum CodingKeys: String, CodingKey { case id, name, blocks, edges, version }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -29,6 +34,18 @@ public struct Board: Codable, Equatable, Sendable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
         blocks = try c.decodeIfPresent([Block].self, forKey: .blocks) ?? []
         edges = try c.decodeIfPresent([Edge].self, forKey: .edges) ?? []
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        migrate()
+    }
+
+    /// 旧形式（位置で所属を判定）から、親を記録する形式へ移す
+    mutating func migrate() {
+        guard version < 2 else { return }
+        let snapshot = self
+        for i in blocks.indices {
+            blocks[i].parent = snapshot.geometricParent(of: blocks[i].id)?.id
+        }
+        version = 2
     }
 
     public func index(of blockID: String) -> Int? {
@@ -39,10 +56,18 @@ public struct Board: Codable, Equatable, Sendable {
         blocks.first { $0.id == id }
     }
 
-    /// ブロックと、それにつながる接続をまとめて消す。
+    /// ブロックと、それにつながる接続を消す。グループの子は一つ上の親に移す。
     public mutating func removeBlock(_ id: String) {
+        let parent = parentGroup(of: id)?.id
+        for i in blocks.indices where blocks[i].parent == id { blocks[i].parent = parent }
         blocks.removeAll { $0.id == id }
         edges.removeAll { $0.from == id || $0.to == id }
+    }
+
+    /// グループなら中身ごと消す
+    public mutating func removeBlockDeep(_ id: String) {
+        for d in descendants(of: id) { removeBlock(d.id) }
+        removeBlock(id)
     }
 
     /// 接続を追加する。同じ向きの接続が既にあればそれを返す。
@@ -69,39 +94,126 @@ public struct Board: Codable, Equatable, Sendable {
     }
 
     // MARK: グループ（包含関係）
-    // 所属は位置で決まる: 中心がグループの枠内にあり、グループより小さい要素がそのグループに含まれる。
+    // 所属は Block.parent に記録する（並び順は blocks 配列の順）。
+    // キャンバスで動かしたときだけ、落とした位置から親を決め直す（geometricParent）。
 
-    /// id の要素を直接含む一番小さいグループ
+    /// 直接の親グループ（親が消えていたりグループでなければ nil）
     public func parentGroup(of id: String) -> Block? {
-        guard let b = block(id) else { return nil }
-        return blocks
-            .filter { $0.isGroup && $0.id != id && $0.area > b.area && $0.frame.contains(b.center) }
-            .min { $0.area < $1.area }
+        guard let p = block(id)?.parent, let g = block(p), g.isGroup, g.id != id else { return nil }
+        return g
     }
 
-    /// グループに含まれる要素（入れ子のグループの中身も含む）
-    public func members(of groupID: String) -> [Block] {
-        guard let g = block(groupID), g.isGroup else { return [] }
-        return blocks.filter { $0.id != groupID && $0.area < g.area && g.frame.contains($0.center) }
-    }
-
-    /// 直下の子（groupID が nil ならどのグループにも入っていない要素）
+    /// 直下の子（nil ならトップレベル）。blocks の順
     public func children(of groupID: String?) -> [Block] {
         blocks.filter { parentGroup(of: $0.id)?.id == groupID }
     }
 
-    /// ids の要素を囲むグループを作る
+    /// 子孫（入れ子の中身も含む）
+    public func descendants(of id: String) -> [Block] {
+        var result: [Block] = []
+        var queue = [id]
+        var seen: Set<String> = [id]
+        while let cur = queue.popLast() {
+            for c in children(of: cur) where !seen.contains(c.id) {
+                seen.insert(c.id)
+                result.append(c)
+                queue.append(c.id)
+            }
+        }
+        return result
+    }
+
+    /// 互換用: グループの中身（子孫）
+    public func members(of groupID: String) -> [Block] {
+        descendants(of: groupID)
+    }
+
+    /// 祖先の数（トップレベルは 0）
+    public func depth(of id: String) -> Int {
+        var d = 0
+        var cur = parentGroup(of: id)
+        var seen: Set<String> = []
+        while let g = cur, !seen.contains(g.id) {
+            seen.insert(g.id)
+            d += 1
+            cur = parentGroup(of: g.id)
+        }
+        return d
+    }
+
+    /// 位置から見た親: 中心を含み、自分より大きい一番小さいグループ（excluding は候補から外す）
+    public func geometricParent(of id: String, excluding: Set<String> = []) -> Block? {
+        guard let b = block(id) else { return nil }
+        return blocks
+            .filter { $0.isGroup && $0.id != id && !excluding.contains($0.id) && $0.area > b.area && $0.frame.contains(b.center) }
+            .min { $0.area < $1.area }
+    }
+
+    /// 親を変える。自分の子孫の下には入れない。並び順は親の末尾。
+    @discardableResult
+    public mutating func setParent(_ id: String, to parent: String?) -> Bool {
+        guard let i = index(of: id) else { return false }
+        if let p = parent {
+            guard let g = block(p), g.isGroup, p != id,
+                  !descendants(of: id).contains(where: { $0.id == p }) else { return false }
+        }
+        var b = blocks.remove(at: i)
+        b.parent = parent
+        blocks.append(b)
+        return true
+    }
+
+    /// id を target の直前に移す（target と同じ親になる）。親が変わったら true を返す。
+    @discardableResult
+    public mutating func moveBlock(_ id: String, before target: String) -> Bool? {
+        guard id != target, block(target) != nil, let i = index(of: id) else { return nil }
+        let newParent = parentGroup(of: target)?.id
+        if let p = newParent, p == id || descendants(of: id).contains(where: { $0.id == p }) { return nil }
+        let changed = parentGroup(of: id)?.id != newParent
+        var b = blocks.remove(at: i)
+        b.parent = newParent
+        blocks.insert(b, at: index(of: target)!)
+        return changed
+    }
+
+    /// タスクを別のノート（または同じノートの中）へ移す。before の直前、nil なら末尾。
+    @discardableResult
+    public mutating func moveTask(_ taskID: String, to blockID: String, before: String? = nil) -> Bool {
+        guard let src = blocks.firstIndex(where: { $0.tasks.contains { $0.id == taskID } }),
+              let dst = index(of: blockID), !blocks[dst].isGroup, before != taskID else { return false }
+        let task = blocks[src].tasks.first { $0.id == taskID }!
+        blocks[src].tasks.removeAll { $0.id == taskID }
+        if src != dst {
+            blocks[src].height = max(60, blocks[src].height - Self.taskRowHeight)
+            blocks[dst].height += Self.taskRowHeight
+        }
+        if let before, let j = blocks[dst].tasks.firstIndex(where: { $0.id == before }) {
+            blocks[dst].tasks.insert(task, at: j)
+        } else {
+            blocks[dst].tasks.append(task)
+        }
+        return true
+    }
+
+    /// ids の要素を囲むグループを作る。新しいグループは共通の親の下に入る。
     @discardableResult
     public mutating func group(_ ids: [String], title: String, color: BlockColor = .gray, padding: Double = 24) -> Block? {
-        let targets = blocks.filter { ids.contains($0.id) }
+        // 選んだものの子孫は、祖先と一緒に動くので外す
+        let picked = blocks.filter { ids.contains($0.id) }
+        let targets = picked.filter { t in !picked.contains { $0.id != t.id && descendants(of: $0.id).contains { $0.id == t.id } } }
         guard let first = targets.first else { return nil }
         let bounds = targets.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+        let parents = Set(targets.map { parentGroup(of: $0.id)?.id ?? "" })
+        let commonParent = parents.count == 1 ? parentGroup(of: first.id)?.id : nil
         let titleBand = 28.0
-        let g = Block(text: title,
+        var g = Block(text: title,
                       x: bounds.minX - padding, y: bounds.minY - padding - titleBand,
                       width: bounds.width + padding * 2, height: bounds.height + padding * 2 + titleBand,
                       color: color, kind: .group)
-        blocks.insert(g, at: 0)
+        g.parent = commonParent
+        let insertAt = targets.compactMap { t in index(of: t.id) }.min() ?? blocks.count
+        blocks.insert(g, at: insertAt)
+        for t in targets { if let i = index(of: t.id) { blocks[i].parent = g.id } }
         return g
     }
 
@@ -169,6 +281,8 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
     /// note: 付箋 / group: 中に置いた要素を囲む枠（text はタイトル）
     public var kind: BlockKind
     public var tasks: [TaskItem]
+    /// 親グループの ID（nil ならトップレベル）
+    public var parent: String?
 
     public init(
         id: String = makeID(),
@@ -183,7 +297,8 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         stickyFrame: Rect? = nil,
         links: [BlockLink] = [],
         kind: BlockKind = .note,
-        tasks: [TaskItem] = []
+        tasks: [TaskItem] = [],
+        parent: String? = nil
     ) {
         self.id = id
         self.text = text
@@ -198,10 +313,11 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         self.links = links
         self.kind = kind
         self.tasks = tasks
+        self.parent = parent
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, x, y, width, height, color, pinned, alwaysOnTop, stickyFrame, links, kind, tasks
+        case id, text, x, y, width, height, color, pinned, alwaysOnTop, stickyFrame, links, kind, tasks, parent
     }
 
     /// 手書きやMCPで書かれたJSONでも読めるよう、欠けたキーはデフォルト値で埋める。
@@ -220,6 +336,7 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         links = try c.decodeIfPresent([BlockLink].self, forKey: .links) ?? []
         kind = (try? c.decodeIfPresent(BlockKind.self, forKey: .kind)) ?? .note
         tasks = try c.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
+        parent = try c.decodeIfPresent(String.self, forKey: .parent)
     }
 
     public var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }

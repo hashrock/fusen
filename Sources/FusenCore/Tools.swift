@@ -1,7 +1,10 @@
+import CoreGraphics
 import Foundation
 
-// CLI（fusen add など）と MCP（tools/call）で共有する操作。
-// 引数は JSON 由来（NSNumber / Bool）でも CLI 由来（文字列）でも受け付ける。
+// CLI と MCP で共有する操作。どちらも同じ 8 つの動詞を持つ:
+//   ls（list_boards） show（read_board） apply（apply_outline） add set rm（remove） connect layout
+// 対象は ID（ブロック・タスク・矢印・リンク共通）か、ブロックの名前で指す。
+// 引数は JSON 由来（NSNumber / Bool / 配列）でも CLI 由来（文字列）でも受け付ける。
 
 public struct ToolError: Error, LocalizedError {
     public let message: String
@@ -16,35 +19,46 @@ public struct Args {
 
     public func string(_ key: String) -> String? { raw[key] as? String }
 
-    public func double(_ key: String) throws -> Double? {
-        guard let v = raw[key] else { return nil }
-        if let n = v as? NSNumber { return n.doubleValue }
-        if let s = v as? String, let d = Double(s) { return d }
-        throw ToolError("\(key) は数値で指定してください")
+    /// 配列、またはカンマ区切りの文字列
+    public func strings(_ key: String) -> [String] {
+        if let a = raw[key] as? [Any] { return a.compactMap { $0 as? String } }
+        if let s = raw[key] as? String {
+            return s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        return []
     }
 
     public func bool(_ key: String) throws -> Bool? {
         guard let v = raw[key] else { return nil }
         if let b = v as? Bool { return b }
         switch (v as? String)?.lowercased() {
-        case "true", "yes", "1", "on": return true
+        case "true", "yes", "1", "on", "": return true
         case "false", "no", "0", "off": return false
         default: throw ToolError("\(key) は true / false で指定してください")
         }
+    }
+
+    /// "x,y" か [x, y]
+    public func pair(_ key: String) throws -> (Double, Double)? {
+        guard raw[key] != nil else { return nil }
+        let parts: [Double?]
+        if let a = raw[key] as? [Any] {
+            parts = a.map { ($0 as? NSNumber)?.doubleValue }
+        } else if let s = raw[key] as? String {
+            parts = s.split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) }
+        } else {
+            parts = []
+        }
+        guard parts.count == 2, let a = parts[0], let b = parts[1] else {
+            throw ToolError("\(key) は \"数,数\" で指定してください")
+        }
+        return (a, b)
     }
 
     public var board: String { string("board") ?? "default" }
 
     public func require(_ key: String) throws -> String {
         guard let v = string(key), !v.isEmpty else { throw ToolError("引数 \(key) が必要です") }
-        return v
-    }
-
-    public func side(_ key: String) throws -> Side? {
-        guard let s = string(key) else { return nil }
-        guard let v = Side(rawValue: s) else {
-            throw ToolError("\(key) は \(Side.allCases.map(\.rawValue).joined(separator: ", ")) のいずれか")
-        }
         return v
     }
 
@@ -55,81 +69,83 @@ public struct Args {
         }
         return c
     }
+
+    public func sides() throws -> (Side?, Side?) {
+        let s = strings("sides")
+        guard !s.isEmpty else { return (nil, nil) }
+        guard s.count == 2 else { throw ToolError("sides は \"出る辺,入る辺\"（例 right,left）") }
+        func side(_ v: String) throws -> Side? {
+            if v == "auto" || v == "-" { return nil }
+            guard let x = Side(rawValue: v) else { throw ToolError("辺は top / right / bottom / left / auto") }
+            return x
+        }
+        return (try side(s[0]), try side(s[1]))
+    }
 }
 
 public enum Tools {
     // MARK: 定義（MCP の tools/list）
 
     public static var definitions: [[String: Any]] {
-        let board: [String: Any] = ["type": "string", "description": "ボードID（~/.fusen/boards）または図の JSON ファイルの絶対パス。省略時 default"]
+        let board: [String: Any] = ["type": "string", "description": "図の指定: ボードID（~/.fusen/boards）か JSON ファイルの絶対パス。省略時 default"]
         let color: [String: Any] = ["type": "string", "enum": BlockColor.allCases.map(\.rawValue)]
-        let side: [String: Any] = ["type": "string", "enum": Side.allCases.map(\.rawValue), "description": "接続点の辺"]
+        let refs: [String: Any] = ["type": "array", "items": ["type": "string"], "description": "対象の ID か名前（複数可）"]
+        let pair: [String: Any] = ["type": "array", "items": ["type": "number"], "minItems": 2, "maxItems": 2]
         func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
-        func num(_ d: String) -> [String: Any] { ["type": "number", "description": d] }
         func bool(_ d: String) -> [String: Any] { ["type": "boolean", "description": d] }
 
         return [
-            tool("list_boards", "ボードの一覧と、アプリで開いているドキュメント（パス）を返す。", [:]),
-            tool("read_board", "ボードの全ブロック・接続・リンクをIDつきで返す。編集前に必ず読む。", [
+            tool("list_boards", "図の一覧と、アプリで開いているドキュメント（パス）を返す。", [:]),
+            tool("read_board", "図をアウトライン（apply_outline にそのまま渡せる Markdown）で返す。json なら座標まで含む生データ。", [
                 "board": board,
                 "format": ["type": "string", "enum": ["outline", "json"], "description": "既定 outline"],
             ]),
-            tool("add_block", "ブロック（付箋）を追加し、そのIDを返す。座標を省略すると最後のブロックの右隣に置く。", [
+            tool("apply_outline", """
+                Markdown のアウトラインを図に反映する。図をまとめて作るときはこれを使う。
+                書式: 箇条書きの入れ子が所属（字下げ2スペース）。末尾 / か、子にノートを持つ項目はグループ。
+                `- [ ] 文` `- [x] 文` はタスク、`- → 名前 "ラベル"` は矢印（先は名前か #id）、`- link: URL/パス/owner/repo#1/herdr:名前` はリンク。
+                末尾 {id=… color=blue pin} は属性。id 付きは既存の要素を更新・移動し、id なしは新しく作る。書かれていない要素は消さない。
+                座標は新しく入った要素だけ自動で決まる。
+                """, [
                 "board": board,
-                "text": str("本文"),
-                "x": num("左上X"), "y": num("左上Y"),
-                "width": num("幅（既定160）"), "height": num("高さ（既定100）"),
+                "outline": str("Markdown アウトライン"),
+                "into": str("このグループ（ID か名前）の中に入れる"),
+            ], required: ["outline"]),
+            tool("add", "要素を1つ追加して ID を返す。in がグループならその中、ノートならタスクとして追加。座標は省略すると自動。", [
+                "board": board,
+                "text": str("本文・タイトル・タスク"),
+                "in": str("親（グループかノート）の ID か名前"),
+                "group": bool("グループとして作る"),
                 "color": color,
-                "pinned": bool("true でデスクトップに付箋として表示"),
+                "pinned": bool("デスクトップに付箋として表示"),
+                "at": pair, "size": pair,
             ], required: ["text"]),
-            tool("update_block", "ブロックを更新する。指定したフィールドだけ変わる。", [
+            tool("set", "要素を変更する。ブロック: text color pinned always_on_top in at size link。タスク: text done。矢印: label。", [
                 "board": board,
-                "id": str("ブロックID"),
-                "text": str("本文"),
-                "x": num("左上X"), "y": num("左上Y"),
-                "width": num("幅"), "height": num("高さ"),
+                "refs": refs,
+                "text": str("本文・タイトル"),
+                "in": str("移動先のグループ（ID か名前）。トップレベルへは \"/\""),
                 "color": color,
-                "pinned": bool("デスクトップに表示するか"),
-                "always_on_top": bool("付箋を最前面に固定するか"),
-            ], required: ["id"]),
-            tool("add_group", "グループ（タイトル付きの枠）を追加し、IDを返す。block_ids を渡すとそれらを囲む大きさにする。枠の中にある要素がグループに含まれる（位置で決まる）。", [
+                "pinned": bool("デスクトップに付箋として表示"),
+                "always_on_top": bool("付箋を最前面に"),
+                "done": bool("タスクの完了"),
+                "label": str("矢印のラベル"),
+                "link": str("リンクを追加: URL・パス・owner/repo#123・herdr:名前"),
+                "at": pair, "size": pair,
+            ], required: ["refs"]),
+            tool("remove", "要素を消す（ブロック・タスク・矢印・リンク）。グループは中身を残す（deep で中身ごと）。", [
+                "board": board, "refs": refs, "deep": bool("グループの中身も消す"),
+            ], required: ["refs"]),
+            tool("connect", "矢印を引く（同じ向きの矢印が既にあれば更新）。", [
                 "board": board,
-                "title": str("タイトル"),
-                "block_ids": ["type": "array", "items": ["type": "string"], "description": "囲むブロックのID"],
-                "x": num("左上X（block_ids なしのとき）"), "y": num("左上Y"),
-                "width": num("幅（既定320）"), "height": num("高さ（既定240）"),
-                "color": color,
-            ], required: ["title"]),
-            tool("add_task", "ノートにタスク（チェックリストの項目）を追加し、タスクIDを返す。", [
-                "board": board, "block_id": str("ブロックID"), "text": str("タスク"), "done": bool("完了済みか"),
-            ], required: ["block_id", "text"]),
-            tool("update_task", "タスクの文言・完了状態を変える。", [
-                "board": board, "block_id": str("ブロックID"), "task_id": str("タスクID"),
-                "text": str("タスク"), "done": bool("完了したか"),
-            ], required: ["block_id", "task_id"]),
-            tool("remove_task", "タスクを削除する。", [
-                "board": board, "block_id": str("ブロックID"), "task_id": str("タスクID"),
-            ], required: ["block_id", "task_id"]),
-            tool("delete_block", "ブロックと、それにつながる接続を削除する。グループを消しても中身は残る。", [
-                "board": board, "id": str("ブロックID"),
-            ], required: ["id"]),
-            tool("connect", "ブロック間に矢印（from → to）を追加し、接続IDを返す。辺を省略すると位置関係から自動で選ぶ。同じ向きの接続が既にあれば辺・ラベルを更新する。", [
-                "board": board, "from": str("始点ブロックID"), "to": str("終点ブロックID"), "label": str("矢印のラベル"),
-                "from_side": side, "to_side": side,
+                "from": str("始点の ID か名前"), "to": str("終点の ID か名前"),
+                "label": str("ラベル"),
+                "sides": ["type": "array", "items": ["type": "string", "enum": Side.allCases.map(\.rawValue) + ["auto"]],
+                          "description": "[出る辺, 入る辺]。省略時は自動"],
             ], required: ["from", "to"]),
-            tool("disconnect", "接続を削除する。edge_id か from/to の組で指定。", [
-                "board": board, "edge_id": str("接続ID"), "from": str("始点ブロックID"), "to": str("終点ブロックID"),
+            tool("layout", "自動レイアウトで並べ直す。ref がグループならその中だけ、省略で図全体。", [
+                "board": board, "ref": str("グループの ID か名前"),
             ]),
-            tool("add_link", "ブロックに GitHub Issue/PR・ローカルフォルダ・herdr ターミナル・URL を紐付ける。", [
-                "board": board,
-                "block_id": str("ブロックID"),
-                "kind": ["type": "string", "enum": BlockLink.Kind.allCases.map(\.rawValue)],
-                "target": str("github: URL か owner/repo#123、folder: パス（~可）、herdr: ターミナル名/ID、url: URL"),
-                "title": str("表示名（省略可）"),
-            ], required: ["block_id", "kind", "target"]),
-            tool("remove_link", "ブロックからリンクを外す。", [
-                "board": board, "block_id": str("ブロックID"), "link_id": str("リンクID"),
-            ], required: ["block_id", "link_id"]),
         ]
     }
 
@@ -145,13 +161,13 @@ public enum Tools {
         case "list_boards":
             var lines = store.listBoardIDs().map { id -> String in
                 guard let b = try? store.load(id) else { return id }
-                return "\(id)\t\(b.name)\t\(b.blocks.count) blocks, \(b.edges.count) edges"
+                return "\(id)\t\(b.name)\t\(b.blocks.count) blocks"
             }
             if lines.isEmpty { lines = ["（ボードなし。default は初回操作時に作られる）"] }
             let open = store.openDocuments()
             if !open.isEmpty {
                 lines.append("")
-                lines.append("アプリで開いているドキュメント（--board / board にパスを渡す）:")
+                lines.append("アプリで開いているドキュメント（board にパスを渡す）:")
                 lines += open.map { "\($0.path)\t\($0.name)" }
             }
             return lines.joined(separator: "\n")
@@ -161,198 +177,152 @@ public enum Tools {
             if a.string("format") == "json" {
                 return String(decoding: try BoardStore.encode(b), as: UTF8.self)
             }
-            return outline(b)
+            return Outline.render(b)
 
-        case "add_block":
+        case "apply_outline":
+            let items = try Outline.parse(try a.require("outline"))
+            guard !items.isEmpty else { throw ToolError("箇条書きの行がありません（- で始まる行を書く）") }
+            let summary = try store.update(a.board) { b -> Outline.Summary in
+                let into = try a.string("into").map { try b.resolveBlock($0) }
+                return try Outline.apply(items, to: &b, into: into)
+            }
+            return summary.description + (summary.created.isEmpty ? "" : "\nnew: " + summary.created.joined(separator: " "))
+
+        case "add":
             let text = a.string("text") ?? ""
+            let asGroup = try a.bool("group") ?? false
             let color = try a.color()
-            let x = try a.double("x"), y = try a.double("y")
-            let w = try a.double("width"), h = try a.double("height")
+            let at = try a.pair("at"), size = try a.pair("size")
             let pinned = try a.bool("pinned")
-            let id = try store.update(a.board) { b -> String in
-                let pos = b.nextFreePosition()
-                var blk = Block(text: text, x: x ?? pos.x, y: y ?? pos.y)
-                if let w { blk.width = w }
-                if let h { blk.height = h }
-                if let color { blk.color = color }
+            return try store.update(a.board) { b -> String in
+                let parent = try a.string("in").map { try b.resolveBlock($0) }
+                if let p = parent, b.block(p)?.isGroup == false {
+                    // ノートの中 = タスク
+                    if asGroup { throw ToolError("ノートの中にグループは作れません") }
+                    guard let t = b.addTask(text, to: p) else { throw ToolError("タスクを追加できません") }
+                    return "added task \(t.id)"
+                }
+                var blk = Block(text: text, color: color ?? (asGroup ? .gray : .yellow),
+                                kind: asGroup ? .group : .note, parent: parent)
+                if asGroup { blk.width = Layout.emptyGroup.width; blk.height = Layout.emptyGroup.height }
+                if let (w, h) = size { blk.width = w; blk.height = h }
                 if let pinned { blk.pinned = pinned }
-                b.blocks.append(blk)
-                return blk.id
+                if let (x, y) = at {
+                    blk.x = x; blk.y = y
+                    b.blocks.append(blk)
+                } else if parent == nil {
+                    let pos = b.nextFreePosition()
+                    blk.x = pos.x; blk.y = pos.y
+                    b.blocks.append(blk)
+                } else {
+                    b.blocks.append(blk)
+                    Layout.place(&b, ids: [blk.id], in: parent)
+                }
+                return "added \(asGroup ? "group" : "note") \(blk.id)"
             }
-            return "added block \(id)"
 
-        case "update_block":
-            let id = try a.require("id")
+        case "set":
+            let refs = a.strings("refs")
+            guard !refs.isEmpty else { throw ToolError("対象（refs）を指定してください") }
             let color = try a.color()
-            let x = try a.double("x"), y = try a.double("y")
-            let w = try a.double("width"), h = try a.double("height")
-            let pinned = try a.bool("pinned"), top = try a.bool("always_on_top")
-            try store.update(a.board) { b in
-                guard let i = b.index(of: id) else { throw ToolError("ブロック \(id) が見つかりません") }
-                if let v = a.string("text") { b.blocks[i].text = v }
-                if let x { b.blocks[i].x = x }
-                if let y { b.blocks[i].y = y }
-                if let w { b.blocks[i].width = w }
-                if let h { b.blocks[i].height = h }
-                if let color { b.blocks[i].color = color }
-                if let pinned { b.blocks[i].pinned = pinned }
-                if let top { b.blocks[i].alwaysOnTop = top }
-            }
-            return "updated block \(id)"
-
-        case "add_group":
-            let title = try a.require("title")
-            let color = try a.color() ?? .gray
-            let ids = (a.raw["block_ids"] as? [Any])?.compactMap { $0 as? String }
-                ?? a.string("block_ids")?.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
-                ?? []
-            let x = try a.double("x"), y = try a.double("y")
-            let w = try a.double("width"), h = try a.double("height")
-            let id = try store.update(a.board) { b -> String in
-                if !ids.isEmpty {
-                    let missing = ids.filter { b.block($0) == nil }
-                    if !missing.isEmpty { throw ToolError("ブロックが見つかりません: \(missing.joined(separator: ", "))") }
-                    return b.group(ids, title: title, color: color)!.id
+            let at = try a.pair("at"), size = try a.pair("size")
+            let pinned = try a.bool("pinned"), top = try a.bool("always_on_top"), done = try a.bool("done")
+            let text = a.string("text"), label = a.string("label"), link = a.string("link"), into = a.string("in")
+            return try store.update(a.board) { b -> String in
+                let target: String?? = try into.map { $0 == "/" || $0 == "root" ? nil : try b.resolveBlock($0) }
+                var moved: [String] = []
+                var done_: [String] = []
+                for ref in refs {
+                    switch try b.resolve(ref) {
+                    case .block(let id):
+                        guard let i = b.index(of: id) else { continue }
+                        if done != nil || label != nil { throw ToolError("\(ref) はブロックです（done はタスク、label は矢印に使う）") }
+                        if let text { b.blocks[i].text = text }
+                        if let color { b.blocks[i].color = color }
+                        if let pinned { b.blocks[i].pinned = pinned }
+                        if let top { b.blocks[i].alwaysOnTop = top }
+                        if let (x, y) = at { Layout.shift(&b, id, dx: x - b.blocks[i].x, dy: y - b.blocks[i].y) }
+                        if let (w, h) = size, let j = b.index(of: id) { b.blocks[j].width = w; b.blocks[j].height = h }
+                        if let link, let j = b.index(of: id) {
+                            b.blocks[j].links.append(BlockLink(kind: .detect(link), target: BlockLink.Kind.normalize(link)))
+                        }
+                        if let target {
+                            if b.parentGroup(of: id)?.id != target {
+                                guard b.setParent(id, to: target) else {
+                                    throw ToolError("\(ref) をそこには入れられません（自分の中には入れられない）")
+                                }
+                                moved.append(id)
+                            }
+                        }
+                        done_.append(id)
+                    case .task(let blockID, let taskID):
+                        guard let i = b.index(of: blockID), let j = b.blocks[i].tasks.firstIndex(where: { $0.id == taskID }) else { continue }
+                        if let text { b.blocks[i].tasks[j].text = text }
+                        if let done { b.blocks[i].tasks[j].done = done }
+                        done_.append(taskID)
+                    case .edge(let id):
+                        guard let i = b.edges.firstIndex(where: { $0.id == id }) else { continue }
+                        if let l = label ?? text { b.edges[i].label = l.isEmpty ? nil : l }
+                        done_.append(id)
+                    case .link(let blockID, let linkID):
+                        guard let i = b.index(of: blockID), let j = b.blocks[i].links.firstIndex(where: { $0.id == linkID }) else { continue }
+                        if let t = text { b.blocks[i].links[j].title = t }
+                        done_.append(linkID)
+                    }
                 }
-                let pos = b.nextFreePosition()
-                let g = Block(text: title, x: x ?? pos.x, y: y ?? pos.y, width: w ?? 320, height: h ?? 240,
-                              color: color, kind: .group)
-                b.blocks.insert(g, at: 0)
-                return g.id
-            }
-            return "added group \(id)"
-
-        case "add_task":
-            let blockID = try a.require("block_id"), text = try a.require("text")
-            let done = try a.bool("done") ?? false
-            let task = try store.update(a.board) { b -> TaskItem in
-                guard let blk = b.block(blockID) else { throw ToolError("ブロック \(blockID) が見つかりません") }
-                if blk.isGroup { throw ToolError("グループにはタスクを追加できません") }
-                return b.addTask(text, to: blockID, done: done)!
-            }
-            return "added task \(task.id) to \(blockID)"
-
-        case "update_task":
-            let blockID = try a.require("block_id"), taskID = try a.require("task_id")
-            let done = try a.bool("done")
-            try store.update(a.board) { b in
-                guard let i = b.index(of: blockID) else { throw ToolError("ブロック \(blockID) が見つかりません") }
-                guard let j = b.blocks[i].tasks.firstIndex(where: { $0.id == taskID }) else {
-                    throw ToolError("タスク \(taskID) が見つかりません")
+                if let target, !moved.isEmpty {
+                    if at == nil {
+                        Layout.place(&b, ids: moved, in: target)
+                    }
                 }
-                if let t = a.string("text") { b.blocks[i].tasks[j].text = t }
-                if let done { b.blocks[i].tasks[j].done = done }
+                return "updated \(done_.joined(separator: " "))"
             }
-            return "updated task \(taskID)"
 
-        case "remove_task":
-            let blockID = try a.require("block_id"), taskID = try a.require("task_id")
-            try store.update(a.board) { b in
-                guard b.block(blockID) != nil else { throw ToolError("ブロック \(blockID) が見つかりません") }
-                b.removeTask(taskID, from: blockID)
+        case "remove":
+            let refs = a.strings("refs")
+            guard !refs.isEmpty else { throw ToolError("対象（refs）を指定してください") }
+            let deep = try a.bool("deep") ?? false
+            return try store.update(a.board) { b -> String in
+                var removed: [String] = []
+                for ref in refs {
+                    switch try b.resolve(ref) {
+                    case .block(let id):
+                        if deep { b.removeBlockDeep(id) } else { b.removeBlock(id) }
+                        removed.append(id)
+                    case .task(let blockID, let taskID):
+                        b.removeTask(taskID, from: blockID)
+                        removed.append(taskID)
+                    case .edge(let id):
+                        b.edges.removeAll { $0.id == id }
+                        removed.append(id)
+                    case .link(let blockID, let linkID):
+                        if let i = b.index(of: blockID) { b.blocks[i].links.removeAll { $0.id == linkID } }
+                        removed.append(linkID)
+                    }
+                }
+                return "removed \(removed.joined(separator: " "))"
             }
-            return "removed task \(taskID)"
-
-        case "delete_block":
-            let id = try a.require("id")
-            try store.update(a.board) { b in
-                guard b.block(id) != nil else { throw ToolError("ブロック \(id) が見つかりません") }
-                b.removeBlock(id)
-            }
-            return "deleted block \(id)"
 
         case "connect":
-            let from = try a.require("from"), to = try a.require("to")
-            let fromSide = try a.side("from_side"), toSide = try a.side("to_side")
-            let edge = try store.update(a.board) { b -> Edge in
-                guard let e = b.connect(from, to, label: a.string("label"), fromSide: fromSide, toSide: toSide) else {
-                    throw ToolError("接続できません（ブロックIDを確認。自分自身には接続不可）")
+            let (fs, ts) = try a.sides()
+            return try store.update(a.board) { b -> String in
+                let from = try b.resolveBlock(try a.require("from")), to = try b.resolveBlock(try a.require("to"))
+                guard let e = b.connect(from, to, label: a.string("label"), fromSide: fs, toSide: ts) else {
+                    throw ToolError("自分自身には矢印を引けません")
                 }
-                return e
+                return "connected \(from) → \(to) (edge \(e.id))"
             }
-            return "connected \(from) → \(to) (edge \(edge.id))"
 
-        case "disconnect":
-            let removed = try store.update(a.board) { b -> Int in
-                let before = b.edges.count
-                if let eid = a.string("edge_id") {
-                    b.edges.removeAll { $0.id == eid }
-                } else if let from = a.string("from"), let to = a.string("to") {
-                    b.edges.removeAll { $0.from == from && $0.to == to }
-                } else {
-                    throw ToolError("edge_id または from/to を指定してください")
-                }
-                return before - b.edges.count
+        case "layout":
+            return try store.update(a.board) { b -> String in
+                let target = try a.string("ref").map { try b.resolveBlock($0) }
+                if let t = target, b.block(t)?.isGroup != true { throw ToolError("layout の対象はグループです") }
+                Layout.layout(&b, container: target)
+                return target.map { "laid out \($0)" } ?? "laid out board"
             }
-            return "removed \(removed) edge(s)"
-
-        case "add_link":
-            let blockID = try a.require("block_id")
-            guard let kind = BlockLink.Kind(rawValue: try a.require("kind")) else {
-                throw ToolError("kind は \(BlockLink.Kind.allCases.map(\.rawValue).joined(separator: ", ")) のいずれか")
-            }
-            let link = BlockLink(kind: kind, target: try a.require("target"), title: a.string("title"))
-            try store.update(a.board) { b in
-                guard let i = b.index(of: blockID) else { throw ToolError("ブロック \(blockID) が見つかりません") }
-                b.blocks[i].links.append(link)
-            }
-            return "added link \(link.id) to \(blockID)"
-
-        case "remove_link":
-            let blockID = try a.require("block_id"), linkID = try a.require("link_id")
-            try store.update(a.board) { b in
-                guard let i = b.index(of: blockID) else { throw ToolError("ブロック \(blockID) が見つかりません") }
-                b.blocks[i].links.removeAll { $0.id == linkID }
-            }
-            return "removed link \(linkID)"
 
         default:
             throw ToolError("unknown tool: \(name)")
         }
-    }
-
-    // MARK: 表示
-
-    /// 人間とエージェント向けの読みやすいボード表示（IDつき）。グループの中身は字下げして表示する。
-    public static func outline(_ b: Board) -> String {
-        func oneLine(_ s: String) -> String {
-            s.isEmpty ? "(空)" : s.replacingOccurrences(of: "\n", with: " / ")
-        }
-        var lines = ["\(b.name) — \(b.blocks.filter { !$0.isGroup }.count) notes, \(b.blocks.filter(\.isGroup).count) groups, \(b.edges.count) edges"]
-
-        func render(_ blk: Block, depth: Int) {
-            let pad = String(repeating: "  ", count: depth)
-            var flags = [blk.color.rawValue, "\(Int(blk.x)),\(Int(blk.y)) \(Int(blk.width))x\(Int(blk.height))"]
-            if blk.pinned { flags.append(blk.alwaysOnTop ? "pinned, top" : "pinned") }
-            if blk.isGroup {
-                lines.append("\(pad)▣ [\(blk.id)] \(oneLine(blk.text))  (group, \(flags.joined(separator: ", ")))")
-            } else {
-                let progress = blk.tasks.isEmpty ? "" : " \(blk.tasks.filter(\.done).count)/\(blk.tasks.count)"
-                lines.append("\(pad)[\(blk.id)] \(oneLine(blk.text))\(progress)  (\(flags.joined(separator: ", ")))")
-                for t in blk.tasks {
-                    lines.append("\(pad)    [\(t.done ? "x" : " ")] \(oneLine(t.text))  (task \(t.id))")
-                }
-            }
-            for l in blk.links {
-                lines.append("\(pad)    link [\(l.id)] \(l.kind.rawValue): \(l.target)\(l.title.map { " 「\($0)」" } ?? "")")
-            }
-            if blk.isGroup {
-                for child in b.children(of: blk.id) { render(child, depth: depth + 1) }
-            }
-        }
-        for top in b.children(of: nil) { render(top, depth: 0) }
-
-        if !b.edges.isEmpty {
-            lines.append("edges:")
-            for e in b.edges {
-                let from = b.block(e.from).map { oneLine($0.text) } ?? "?"
-                let to = b.block(e.to).map { oneLine($0.text) } ?? "?"
-                let label = e.label.map { " 「\($0)」" } ?? ""
-                let fs = e.fromSide.map { " (\($0.rawValue))" } ?? ""
-                let ts = e.toSide.map { " (\($0.rawValue))" } ?? ""
-                lines.append("  [\(e.id)] \(e.from) \(from)\(fs) → \(e.to) \(to)\(ts)\(label)")
-            }
-        }
-        return lines.joined(separator: "\n")
     }
 }

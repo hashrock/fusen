@@ -106,6 +106,12 @@ struct BoardCommands: Commands {
             Button("100%") { model?.resetZoom() }
                 .keyboardShortcut("0", modifiers: .command)
             Divider()
+            Button(workspace.showOutline ? "アウトラインを隠す" : "アウトラインを表示") { workspace.showOutline.toggle() }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+            Button("自動レイアウト") { model?.autoLayout(nil) }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(model == nil)
+            Divider()
             Button("次のタブ") { workspace.selectNext(1) }
                 .keyboardShortcut("]", modifiers: [.command, .shift])
             Button("前のタブ") { workspace.selectNext(-1) }

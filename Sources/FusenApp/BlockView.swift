@@ -173,7 +173,10 @@ struct BlockView: View {
                 guard let starts = moveStarts else { return }
                 model.move(starts, by: CGSize(width: v.translation.width / z, height: v.translation.height / z))
             }
-            .onEnded { _ in moveStarts = nil }
+            .onEnded { _ in
+                if let starts = moveStarts { model.finishMove(starts) }
+                moveStarts = nil
+            }
     }
 
     private func portHandle(_ side: Side) -> some View {

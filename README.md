@@ -4,7 +4,8 @@
 
 - ボード上にブロック（付箋）を置き、上下左右の接続点どうしを曲線の矢印でつなぐ
 - ブロックにタスク（チェックリスト）を持たせられる
-- グループ（タイトル付きの枠）で包含関係を表せる。入れ子可、動かすと中身も動く
+- グループ（タイトル付きの枠）で包含関係を表せる。入れ子可、動かすと中身も動く。左のアウトラインでツリーとして編集できる
+- 自動レイアウト（グループの中を整列、矢印は左→右）
 - 図は 1 つの JSON ファイル。タブで複数開ける（⌘T 新規 / ⌘O 開く / ドロップで開く）
 - ブロックをピン留めすると、デスクトップに付箋として残る（全Spaces表示・最前面も可）
 - ブロックに GitHub Issue/PR・ローカルフォルダ・herdr ターミナル・URL を紐付けられる
@@ -53,12 +54,19 @@ swift test
 
 ## CLI / MCP
 
+動詞は 8 つ。対象は ID（ブロック・タスク・矢印・リンク共通）かブロックの名前で指す。
+
 ```sh
-fusen --help
-fusen --skill                         # エージェント向けの使い方（Markdown）
-fusen add "API 設計" --color blue
-fusen show
+fusen ls                                  # 図の一覧と開いているドキュメント
+fusen show                                # アウトライン（apply にそのまま渡せる）
+fusen apply < outline.md                  # アウトラインで作成・更新（座標は自動）
+fusen add "キャッシュ" --in バックエンド     # --in がノートならタスクになる
+fusen set 認証 --done                      # ブロック・タスク・矢印どれでも
+fusen rm <ref>... [--deep]
+fusen connect Web API --label 呼ぶ
+fusen layout [<group>]
+fusen --skill                             # エージェント向けの使い方
 claude mcp add fusen -- fusen mcp
 ```
 
-MCP ツール: `list_boards` `read_board` `add_block` `update_block` `delete_block` `connect` `disconnect` `add_link` `remove_link`
+MCP ツール: `list_boards` `read_board` `apply_outline` `add` `set` `remove` `connect` `layout`

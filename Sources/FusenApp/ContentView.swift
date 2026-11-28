@@ -11,15 +11,33 @@ struct ContentView: View {
             TabBar(workspace: workspace)
             Divider()
             if let model = workspace.current {
-                DocumentView(model: model)
-                    .id(model.id)
+                HStack(spacing: 0) {
+                    if workspace.showOutline {
+                        OutlineSidebar(model: model)
+                            .frame(width: 240)
+                        Divider()
+                    }
+                    DocumentView(model: model)
+                }
+                .id(model.id)
             } else {
                 EmptyState(workspace: workspace)
             }
         }
         .navigationTitle(workspace.current?.board.name ?? "Fusen")
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { workspace.showOutline.toggle() } label: {
+                    Label("アウトライン", systemImage: "sidebar.left")
+                }
+                .help("アウトラインを表示/隠す（⌥⌘S）")
+            }
             ToolbarItemGroup {
+                Button { workspace.current?.autoLayout(nil) } label: {
+                    Label("自動レイアウト", systemImage: "square.grid.3x1.below.line.grid.1x2")
+                }
+                .help("自動レイアウト（⇧⌘L）")
+                .disabled(workspace.current == nil)
                 Button { workspace.current?.addBlockAtCenter() } label: {
                     Label("ブロック追加", systemImage: "plus.square")
                 }

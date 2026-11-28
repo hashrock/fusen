@@ -70,6 +70,9 @@ enum ContextMenus {
             model.groupSelection()
         }
         menu.addItem(.separator())
+        if block.isGroup {
+            menu.add("中身を自動レイアウト") { model.autoLayout(id) }
+        }
         if block.isGroup && targets.count == 1 {
             menu.add("グループを解除（中身は残す）") { model.delete([id]) }
             menu.add("グループと中身を削除") { model.deleteGroupWithMembers(id) }
@@ -86,14 +89,9 @@ enum ContextMenus {
             model.selection = [id]
             model.editingID = id
         }
-        menu.add("ここにグループを追加") {
-            let g = Block(text: "グループ", x: (boardPoint.x - 160).rounded(), y: (boardPoint.y - 120).rounded(),
-                          width: 320, height: 240, color: .gray, kind: .group)
-            model.mutate { $0.blocks.insert(g, at: 0) }
-            model.selection = [g.id]
-            model.editingID = g.id
-        }
+        menu.add("ここにグループを追加") { model.addGroup(centeredAt: boardPoint) }
         menu.addItem(.separator())
+        menu.add("自動レイアウト") { model.autoLayout(nil) }
         menu.add("100% に戻す") { model.resetZoom() }
         return menu
     }

@@ -12,6 +12,10 @@ final class Workspace {
     var currentID: String? {
         didSet { if oldValue != currentID { persist() } }
     }
+    /// アウトライン（ツリー）サイドバーを出すか
+    var showOutline: Bool = UserDefaults.standard.object(forKey: "showOutline") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showOutline, forKey: "showOutline") }
+    }
     /// タブの名前変更中のドキュメント
     var renaming: BoardModel?
     var errorMessage: String?

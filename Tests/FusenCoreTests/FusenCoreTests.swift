@@ -107,3 +107,86 @@ import Testing
     #expect(b.block("a")?.text == "hi")
     #expect(try store.url(for: "default") == store.fileURL(for: "default"))
 }
+
+@Test func migrateGeometricGroups() throws {
+    // 旧形式（version なし、parent なし）は位置から親を決める
+    let json = #"""
+    {"id":"t","blocks":[
+      {"id":"g","kind":"group","x":0,"y":0,"width":400,"height":300},
+      {"id":"a","x":20,"y":40},
+      {"id":"b","x":800,"y":0}
+    ]}
+    """#
+    let board = try BoardStore.decode(Data(json.utf8))
+    #expect(board.version == Board.currentVersion)
+    #expect(board.parentGroup(of: "a")?.id == "g")
+    #expect(board.parentGroup(of: "b") == nil)
+}
+
+@Test func outlineApplyAndRoundTrip() throws {
+    var board = Board(id: "t", name: "t")
+    let items = try Outline.parse("""
+    # 見出しは無視
+    - バックエンド/
+      - API {color=blue}
+        - [ ] 認証
+        - [x] レート制限
+        - → DB "読み書き"
+        - link: owner/repo#1
+        - link: herdr:dev
+      - DB
+    - Web
+      - → API
+    """)
+    let summary = try Outline.apply(items, to: &board)
+    #expect(summary.created.count == 4)
+    let api = try board.resolveBlock("API")
+    let backend = try board.resolveBlock("バックエンド")
+    #expect(board.parentGroup(of: api)?.id == backend)
+    #expect(board.block(api)?.tasks.map(\.done) == [false, true])
+    #expect(board.block(api)?.links.map(\.kind) == [.github, .herdr])
+    #expect(board.edges.count == 2)
+    #expect(board.edges.first { $0.from == api }?.label == "読み書き")
+
+    // 重ならない
+    let notes = board.blocks
+    for x in notes { for y in notes where x.id < y.id {
+        let related = board.descendants(of: x.id).contains { $0.id == y.id } || board.descendants(of: y.id).contains { $0.id == x.id }
+        if !related { #expect(!x.frame.intersects(y.frame), "\(x.text) と \(y.text) が重なっている") }
+    } }
+    // グループは中身を囲む
+    for d in board.descendants(of: backend) { #expect(board.block(backend)!.frame.contains(d.frame)) }
+
+    // 往復しても変わらない
+    let before = board
+    try Outline.apply(try Outline.parse(Outline.render(board)), to: &board)
+    #expect(board == before)
+
+    // 自分の中には入れられない
+    #expect(throws: ToolError.self) {
+        try Outline.apply(try Outline.parse("- x/ {id=\(backend)}\n  - x/ {id=\(backend)}"), to: &board)
+    }
+}
+
+@Test func resolveRefs() throws {
+    var board = Board(id: "t", name: "t")
+    try Outline.apply(try Outline.parse("- A\n  - [ ] t1\n- B\n- B"), to: &board)
+    #expect(throws: ToolError.self) { try board.resolveBlock("B") }   // 同名が複数
+    guard case .task = try board.resolve("t1") else { Issue.record("task"); return }
+    let a = try board.resolveBlock("A")
+    #expect(try board.resolve("#" + a) == .block(a))
+}
+
+@Test func placeMakesRoom() throws {
+    var board = Board(id: "t", name: "t")
+    try Outline.apply(try Outline.parse("- 外/\n  - 内/\n    - a\n  - 下"), to: &board)
+    let inner = try board.resolveBlock("内"), below = try board.resolveBlock("下")
+    // 内が下の上にある配置にしておく
+    let innerFrame = board.block(inner)!.frame
+    if board.block(below)!.y < innerFrame.maxY { Layout.shift(&board, below, dx: 0, dy: innerFrame.maxY + 24 - board.block(below)!.y) }
+    // 内に 3 つ足すと内が下に伸びる → 下がずれて重ならない
+    try Outline.apply(try Outline.parse("- b\n- c\n- d"), to: &board, into: inner)
+    #expect(!board.block(inner)!.frame.intersects(board.block(below)!.frame))
+    let outer = try board.resolveBlock("外")
+    #expect(board.block(outer)!.frame.contains(board.block(below)!.frame))
+}

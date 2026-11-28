@@ -2,118 +2,95 @@ let helpText = """
 fusen: 付箋つきブロック図（Fusen）を操作する。引数なしでアプリを開く。
 
 Usage:
-  fusen                                  アプリを開く
-  fusen ls                               ボード一覧
-  fusen show [--json]                    ボードの中身（IDつき）
-  fusen add <text> [--color c] [--x n --y n] [--w n --h n] [--pin]
-  fusen set <id> [--text t] [--color c] [--x n] [--y n] [--w n] [--h n]
-                 [--pin [true|false]] [--top [true|false]]
-  fusen rm <id>                          ブロックと、つながる矢印を削除
-  fusen group <title> [id...]            グループ（枠）を追加。id を渡すとそれらを囲む
-  fusen task add <id> <text>             ノートにタスクを追加
-  fusen task done|undone|rm <id> <task-id>
-  fusen connect <from> <to> [--label l] [--from-side s] [--to-side s]
-                                         矢印を追加（s: top/right/bottom/left、省略時は自動）
-  fusen disconnect <edge-id> | <from> <to>
-  fusen link <id> <github|folder|herdr|url> <target> [--title t]
-  fusen unlink <id> <link-id>
-  fusen mcp                              MCP サーバー（stdio）
-  fusen --skill                          Agent Skill: エージェント向けの使い方
-  fusen --version
+  fusen ls                         図の一覧と、アプリで開いているドキュメント
+  fusen show [--json]              図をアウトラインで（apply にそのまま渡せる）
+  fusen apply [file|-] [--into g]  アウトラインを反映（作成・更新。省略時は標準入力）
+  fusen add <text> [--in p] [--group] [--color c] [--pin] [--at x,y] [--size w,h]
+  fusen set <ref>... [--text t] [--in g|/] [--color c] [--pin [false]] [--top [false]]
+                     [--done [false]] [--label l] [--link 先] [--at x,y] [--size w,h]
+  fusen rm <ref>... [--deep]       ブロック・タスク・矢印・リンクを消す
+  fusen connect <from> <to> [--label l] [--sides right,left]
+  fusen layout [<group>]           自動レイアウト（省略で図全体）
+  fusen mcp                        MCP サーバー（stdio）
+  fusen --skill                    Agent Skill: エージェント向けの使い方
 
-すべてのコマンドは --board でボードを選べる（既定 default）。ID（~/.fusen/boards/<id>.json）か、
-図の JSON ファイルのパスを渡す。アプリで開いているドキュメントのパスは fusen ls で分かる。
-起動中のアプリは変更を即反映する。
+<ref> は ID（ブロック・タスク・矢印・リンク共通）か、ブロックの名前。
+--in の先がグループならその中に、ノートならタスクとして追加する。
+全コマンド --board で図を選ぶ: ID（~/.fusen/boards/<id>.json）か JSON ファイルのパス。既定 default。
 """
 
 let skillText = #"""
 # fusen: 付箋つきブロック図
 
-Fusen は macOS の付箋アプリ兼ブロック図エディタ。ボード上のブロック（付箋）を矢印でつなぐ。
-ブロックを pin すると、その人のデスクトップに付箋として表示される。
-図は 1 つの JSON ファイル。アプリはタブで複数の図を開ける。CLI・MCP・アプリは同じファイルを
-読み書きし、起動中のアプリは変更をすぐ画面に反映する。アプリが起動していなくても CLI は使える。
-全コマンドは `--board` で図を選ぶ: ID（`~/.fusen/boards/<id>.json`）か JSON ファイルのパス。
-省略時は `default`。本人が「今開いている図」と言ったら `fusen ls` でパスを確かめる。
+Fusen は macOS の付箋アプリ兼ブロック図エディタ。図は 1 つの JSON ファイルで、ノート（付箋）・
+グループ（ノートやグループを入れる枠）・タスク（ノートの中のチェックリスト）・矢印・リンクからなる。
+ノートを pin すると本人のデスクトップに付箋として表示される。
+CLI・MCP・アプリは同じファイルを読み書きし、起動中のアプリは変更をすぐ反映する。
 
-## 見てから触る
+全コマンドは `--board` で図を選ぶ: ID（`~/.fusen/boards/<id>.json`）か JSON ファイルのパス。省略時は
+`default`。本人が「今開いている図」と言ったら `fusen ls` でパスを確かめる。
 
-```sh
-fusen ls              # ボード一覧と、アプリで開いているドキュメントのパス
-fusen show --board ~/notes/plan.json
-fusen show            # ブロック・タスク・リンク・矢印を ID つきで（グループの中身は字下げ）
-fusen show --json     # 座標や付箋の位置まで含む生データ
-```
-
-ブロック・矢印・リンクは 8 桁の ID で指定する。推測せず `show` で確かめる。
-引数なしの `fusen` はアプリを開いて前面に出す。頼まれない限り実行しない。
-
-## ブロック
+## 読む
 
 ```sh
-fusen add "API 設計" --color blue
-fusen add "レビュー待ち" --x 400 --y 80 --w 200 --h 120
-fusen set <id> --text "API 設計（済）" --color green
-fusen rm <id>         # つながる矢印も消える
+fusen ls
+fusen show                 # アウトライン（各要素に {id=…}）
+fusen show --json          # 座標や付箋の位置まで含む生データ
 ```
 
-- 座標はボード上の左上基準（px）。省略すると最後のブロックの右隣に置く。既定サイズは 160x100。
-- 図を組むときは重ならないよう、横に並べるなら x を 200 ずつ、縦なら y を 140 ずつずらす。
-- 色: yellow（既定） pink blue green purple gray。状態を色で表すと見やすい
-  （例: 進行中 blue、完了 green、ブロック中 pink）。
-- 改行を入れるときは `$'1行目\n2行目'`。
+## 図を作る・直す: apply
 
-## グループ（包含関係）
+まとめて作るときは `apply` に Markdown のアウトラインを渡す。座標は書かなくてよい（自動で並ぶ）。
 
 ```sh
-fusen group "フロントエンド" <id> <id>        # それらを囲む枠を作る
-fusen group "未分類" --x 0 --y 400 --w 400 --h 300
-fusen set <group-id> --text "新しい名前"
+fusen apply <<'EOF'
+- バックエンド/
+  - API {color=blue}
+    - [ ] 認証
+    - [x] レート制限
+    - → DB "読み書き"
+    - link: owner/repo#12
+  - DB
+- Web
+  - → API
+EOF
 ```
 
-グループはタイトル付きの枠。枠の中にある要素がそのグループに含まれる（位置で決まる）。
-入れ子にでき、アプリでグループを動かすと中身も動く。中に足すときは枠内の座標に add する。
-`fusen rm <group-id>` は枠だけ消して中身は残す。グループも矢印でつなげる。
+- 箇条書きの入れ子が所属（字下げ 2 スペース）。末尾 `/` の項目はグループ（子にノートを持つ項目も
+  グループになる）。グループは入れ子にできる。
+- ノートの下の `- [ ] 文` / `- [x] 文` はタスク、`- → 先 "ラベル"` は矢印、`- link: 先` はリンク。
+  矢印の先は名前か `#id`。リンク先は URL・パス・`owner/repo#123`・`herdr:ターミナル名`。
+- 末尾の `{…}` は属性: `id=…` `color=yellow|pink|blue|green|purple|gray` `pin` `top`。
+- `{id=…}` のある行は既存の要素を更新・移動し、ない行は新しく作る。書かれていない要素は消えない。
+  なので `fusen show` の出力を直して `apply` し直せる（消すときは `rm`）。
+- 既存のグループの中に足すときは `--into <グループ>`、またはそのグループの行（id 付き）の下に書く。
+- 新しく入った要素だけ配置が決まる。全体を並べ直すなら `fusen layout`。
 
-## タスク
+## 1 つずつ直す
 
 ```sh
-fusen task add <id> "テストを書く"
-fusen task done <id> <task-id>       # 完了。undone で戻す、rm で削除
+fusen add "キャッシュ" --in バックエンド       # グループの中に追加（--in がノートならタスクになる）
+fusen add "テストを書く" --in API              # API のタスク
+fusen set <ref> --done                         # タスクを完了（--done false で戻す）
+fusen set <ref> --text "新しい名前" --color green
+fusen set <ref> <ref> --in フロント            # 別のグループへ移す（トップレベルへは --in /）
+fusen set <ref> --link ~/worknotes/<pj>        # リンクを追加
+fusen connect Web API --label "呼ぶ"           # 矢印（同じ向きがあればラベル更新）
+fusen rm <ref>...                              # 何でも消せる。グループは中身を残す（--deep で中身ごと）
+fusen layout [<group>]
 ```
 
-タスクはノートの中のチェックリスト。`show` に `[x]` / `[ ]` とタスク ID が出る。
+`<ref>` は `show` の `{id=…}` の値か、ノート・グループの名前（同名が複数あるときは ID）。
 
-## 矢印
-
-```sh
-fusen connect <from> <to> --label "次"
-fusen connect <from> <to> --from-side bottom --to-side top   # 縦につなぐ
-fusen disconnect <edge-id>        # または fusen disconnect <from> <to>
-```
-
-矢印はブロックの上下左右の接続点どうしを曲線で結ぶ。辺（top/right/bottom/left）を省略すると
-位置関係から自動で選ぶ。既存の接続に connect し直すと辺・ラベルを更新できる。
-
-## 紐付け
-
-```sh
-fusen link <id> github owner/repo#12          # Issue / PR の URL でも可
-fusen link <id> folder ~/worknotes/<pj>
-fusen link <id> herdr <terminal>              # hc のターミナル名 / ID
-fusen link <id> url https://example.com --title "仕様"
-fusen unlink <id> <link-id>
-```
-
-AI の作業メモは `~/worknotes/<pj>` に置かれている。作業に対応するブロックにはそのフォルダや
-PR を紐付けておくと、本人がクリックで開ける。
+AI の作業メモは `~/worknotes/<pj>` に置かれている。作業に対応するノートにはそのフォルダや PR を
+リンクしておくと、本人がクリックで開ける。
 
 ## デスクトップの付箋（pin）
 
 ```sh
-fusen set <id> --pin              # デスクトップに出す
-fusen set <id> --pin --top        # 常に最前面
-fusen set <id> --pin false        # 外す（ブロックはボードに残る）
+fusen set <ref> --pin              # デスクトップに出す
+fusen set <ref> --top              # 常に最前面
+fusen set <ref> --pin false        # 外す（ノートは図に残る）
 ```
 
 pin した付箋は本人の画面に直接出る。頼まれたとき、または本人が今すぐ見るべきもの
@@ -123,6 +100,5 @@ pin した付箋は本人の画面に直接出る。頼まれたとき、また�
 ## MCP
 
 同じ操作は MCP でもできる（`claude mcp add fusen -- fusen mcp`）。
-ツール: list_boards read_board add_block update_block delete_block add_group add_task update_task remove_task
-connect disconnect add_link remove_link
+ツール: list_boards read_board apply_outline add set remove connect layout
 """#
