@@ -307,6 +307,11 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
     public var parent: String?
     /// カードの読み先（work-notes のフォルダ。~ 可）
     public var source: String?
+    /// 期限の開始日と完了予定日（"yyyy-MM-dd"）
+    public var start: String?
+    public var due: String?
+    /// 着手した日（"yyyy-MM-dd"）。nil でもタスクを 1 つ済みにしていれば着手済みとみなす
+    public var started: String?
 
     public init(
         id: String = makeID(),
@@ -343,7 +348,7 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, x, y, width, height, color, pinned, alwaysOnTop, stickyFrame, links, kind, tasks, parent, source
+        case id, text, x, y, width, height, color, pinned, alwaysOnTop, stickyFrame, links, kind, tasks, parent, source, start, due, started
     }
 
     /// 手書きや CLI で書かれた JSONでも読めるよう、欠けたキーはデフォルト値で埋める。
@@ -364,6 +369,9 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
         tasks = try c.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
         parent = try c.decodeIfPresent(String.self, forKey: .parent)
         source = try c.decodeIfPresent(String.self, forKey: .source)
+        start = try c.decodeIfPresent(String.self, forKey: .start)
+        due = try c.decodeIfPresent(String.self, forKey: .due)
+        started = try c.decodeIfPresent(String.self, forKey: .started)
     }
 
     /// 新しいノートの大きさ（work-notes の要約やタスクが 1 行に収まる幅）

@@ -9,6 +9,7 @@ Usage:
   fusen add --card <work-notes のフォルダ> [--in g]   task.json 1 つをカードとして置く
   fusen set <ref>... [--text t] [--in g|/] [--color c] [--pin [false]] [--top [false]]
                      [--done [false]] [--label l] [--link 先] [--project フォルダ|false]
+                     [--due 日付|false] [--start 日付] [--started [日付|false]]
                      [--at x,y] [--size w,h]
   fusen rm <ref>... [--deep]       ブロック・タスク・矢印・リンクを消す
   fusen connect <from> <to> [--label l] [--sides right,left]
@@ -65,7 +66,8 @@ EOF
   グループになる）。グループは入れ子にできる。
 - ノートの下の `- [ ] 文` / `- [x] 文` はタスク、`- → 先 "ラベル"` は矢印、`- link: 先` はリンク。
   矢印の先は名前か `#id`。リンク先は URL・パス・`owner/repo#123`・`herdr:ターミナル名`。
-- 末尾の `{…}` は属性: `id=…` `color=yellow|pink|blue|green|purple|gray` `pin` `top`。
+- 末尾の `{…}` は属性: `id=…` `color=yellow|pink|blue|green|purple|gray` `pin` `top`
+  `due=2026-12-20` `start=2026-11-25` `started=2026-11-26`（期限・着手予定日・着手した日。`due=` で外す）。
 - `{id=…}` のある行は既存の要素を更新・移動し、ない行は新しく作る。書かれていない要素は消えない。
   なので `fusen show` の出力を直して `apply` し直せる（消すときは `rm`）。
 - 既存のグループの中に足すときは `--into <グループ>`、またはそのグループの行（id 付き）の下に書く。
@@ -81,10 +83,16 @@ fusen set <ref> --text "新しい名前" --color green
 fusen set <ref> <ref> --in フロント            # 別のグループへ移す（トップレベルへは --in /）
 fusen set <ref> --link ~/work-notes/<dir>      # リンクを追加
 fusen set <ref> --project ~/code/app           # 作業するプロジェクト（リポジトリ）を紐付け（外すのは false）
+fusen set <ref> --due 12/20 [--start 11/25]   # 期限と着手予定日（省くと今日。外すのは --due false）
+fusen set <ref> --started                      # 着手した（今日。取り消すのは --started false）
 fusen connect Web API --label "呼ぶ"           # 矢印（同じ向きがあればラベル更新）
 fusen rm <ref>...                              # 何でも消せる。グループは中身を残す（--deep で中身ごと）
 fusen layout [<group>]
 ```
+
+日付は `2026-12-20`・`12/20`・`+7`（7 日後）・`today` で書ける。期限のあるノートには
+着手予定日からの経過率と残り日数が出て、期限が近いとオレンジ、過ぎると赤、タスクを全部終えると灰色になる。
+着手するまでは「着手する」ボタンが出て、予定日を過ぎても未着手ならオレンジで知らせる。タスクを 1 つ済みにすると着手扱い。
 
 `<ref>` は `show` の `{id=…}` の値か、ノート・グループの名前（同名が複数あるときは ID）。
 

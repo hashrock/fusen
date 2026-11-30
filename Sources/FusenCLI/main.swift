@@ -1,7 +1,7 @@
 import Foundation
 import FusenCore
 
-let fusenVersion = "0.6.0"
+let fusenVersion = "0.7.0"
 let store = BoardStore()
 
 func fail(_ message: String) -> Never {
@@ -22,6 +22,7 @@ struct Parsed {
         "pin": "pinned", "top": "always_on_top", "done": "done",
         "at": "at", "size": "size", "sides": "sides", "card": "card",
         "project": "project", "slug": "slug",
+        "due": "due", "start": "start", "started": "started",
     ]
 
     init(_ args: ArraySlice<String>) {

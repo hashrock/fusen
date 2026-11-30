@@ -31,6 +31,8 @@ final class BoardModel: Identifiable {
     /// 次に編集を始めるノートのどこにカーソルを置くか
     var editCursor: EditCursor = .end
     var linkPrompt: LinkPrompt?
+    /// 期限のカレンダーを開いているノート
+    var deadlinePopover: DeadlinePopover?
     /// 範囲選択中の矩形（ビュー座標）
     var marquee: CGRect?
     @ObservationIgnored private var marqueeBase: Set<String> = []
@@ -519,6 +521,29 @@ final class BoardModel: Identifiable {
 
     func createWorkNote(for blockID: String) {
         attempt { _ = try $0.createWorkNote(for: blockID) }
+    }
+
+    func setDeadline(due: Date?, start: Date?, of blockID: String) {
+        mutate { $0.setDeadline(due: due.map(Deadline.string), start: start.map(Deadline.string), of: blockID) }
+    }
+
+    func markStarted(_ blockID: String) {
+        setStarted(Date(), of: blockID)
+    }
+
+    func setStarted(_ date: Date?, of blockID: String) {
+        mutate { $0.setStarted(date.map(Deadline.string), of: blockID) }
+    }
+
+    /// 期限のカレンダーを開く。期限がまだなければ、今日から 1 週間で付けてから開く
+    func editDeadline(_ blockID: String, place: DeadlinePlace) {
+        guard let b = board.block(blockID), b.kind == .note else { return }
+        if b.due == nil {
+            let today = Date()
+            setDeadline(due: Calendar.current.date(byAdding: .day, value: 7, to: today), start: today, of: blockID)
+        }
+        // 行が出てから開く（ビューができる前だと popover の付け先がない）
+        DispatchQueue.main.async { self.deadlinePopover = DeadlinePopover(blockID: blockID, place: place) }
     }
 
     func setProject(_ path: String?, of blockID: String) {

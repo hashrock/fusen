@@ -21,6 +21,13 @@ enum ContextMenus {
         } else {
             menu.add("編集") { model.beginEditing(id) }
             menu.add("タスクを追加") { model.addTask(to: id) }
+            menu.add(block.due == nil ? "期限を設定…" : "期限を変更…") { model.editDeadline(id, place: .board) }
+            if let s = block.deadline(), !s.started, !s.finished {
+                menu.add("着手する") { model.markStarted(id) }
+            }
+            if block.due != nil {
+                menu.add("期限を外す") { model.setDeadline(due: nil, start: nil, of: id) }
+            }
             menu.add(block.pinned ? "デスクトップから外す" : "デスクトップにピン留め") { model.togglePin(id) }
         }
         if block.pinned {

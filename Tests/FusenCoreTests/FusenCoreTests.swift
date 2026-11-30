@@ -354,3 +354,56 @@ import Testing
     copy = board
     #expect(throws: ToolError.self) { try copy.createSpace(for: "a") }
 }
+
+@Test func deadline() throws {
+    let today = try #require(Deadline.date("2026-11-30"))
+    #expect(Deadline.parse("12/20", today: today) == "2026-12-20")
+    #expect(Deadline.parse("1/5", today: today) == "2027-01-05")
+    #expect(Deadline.parse("2026-12-03", today: today) == "2026-12-03")
+    #expect(Deadline.parse("+7", today: today) == "2026-12-07")
+    #expect(Deadline.parse("today", today: today) == "2026-11-30")
+    #expect(Deadline.parse("2/30", today: today) == nil)
+    #expect(Deadline.parse("あした", today: today) == nil)
+
+    var board = Board(id: "t", name: "t", blocks: [Block(id: "a", text: "API", height: 100, tasks: [TaskItem(text: "x")])])
+    let changed = board.setDeadline(due: "2026-12-20", start: "2026-11-25", of: "a", today: today)
+    #expect(changed)
+    #expect(board.blocks[0].height == 100 + Board.deadlineRowHeight)
+    let s = try #require(board.blocks[0].deadline(today: today))
+    #expect(s.daysLeft == 20)
+    #expect(abs(s.progress - 0.2) < 0.001)
+    #expect(!s.isNear && !s.isOverdue)
+    // 着手していなければ遅れ、着手を記録すると残り日数
+    #expect(s.phase == .notStarted(late: 5))
+    #expect(s.remainingLabel == "未着手 · 5 日遅れ")
+    board.setStarted("2026-11-26", of: "a")
+    #expect(board.blocks[0].deadline(today: today)?.remainingLabel == "あと 20 日")
+    board.setStarted(nil, of: "a")
+    board.setDeadline(due: "2026-12-20", start: "2026-12-02", of: "a", today: today)
+    #expect(board.blocks[0].deadline(today: today)?.phase == .waiting(2))
+    // タスクを 1 つ済みにしても着手扱い
+    board.blocks[0].tasks.append(TaskItem(text: "y", done: true))
+    #expect(board.blocks[0].deadline(today: today)?.phase == .running)
+    board.blocks[0].tasks.removeLast()
+
+    // 開始日を省くと今日
+    board.setDeadline(due: "2026-11-27", start: nil, of: "a", today: today)
+    #expect(board.blocks[0].start == "2026-11-27") // 期限より後にはしない
+    let late = try #require(board.blocks[0].deadline(today: today))
+    #expect(late.isOverdue && late.remainingLabel == "3 日超過")
+    board.blocks[0].tasks[0].done = true
+    #expect(board.blocks[0].deadline(today: today)?.remainingLabel == "完了")
+
+    // アウトラインで往復し、due= で外す
+    board.setDeadline(due: "2026-12-03", start: "2026-11-10", of: "a", today: today)
+    board.setStarted("2026-11-12", of: "a")
+    let rendered = Outline.render(board)
+    #expect(rendered.contains("start=2026-11-10 due=2026-12-03 started=2026-11-12"))
+    let before = board
+    try Outline.apply(try Outline.parse(rendered), to: &board)
+    #expect(board == before)
+    #expect(board.blocks[0].deadline(today: today)?.isNear == true)
+    try Outline.apply(try Outline.parse("- API {id=a due=}"), to: &board)
+    #expect(board.blocks[0].due == nil && board.blocks[0].start == nil && board.blocks[0].started == nil)
+    #expect(board.blocks[0].height == 100)
+}

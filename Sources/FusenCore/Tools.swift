@@ -183,6 +183,11 @@ public enum Tools {
             let pinned = try a.bool("pinned"), top = try a.bool("always_on_top"), done = try a.bool("done")
             let text = a.string("text"), label = a.string("label"), link = a.string("link"), into = a.string("in")
             let project = a.string("project")
+            let dueArg = try a.string("due").map(Self.deadlineArg), startArg = try a.string("start").map(Self.deadlineArg)
+            // --started（値なし = 今日）/ --started 12/1 / --started false
+            let startedArg = try a.string("started").map { v -> String? in
+                v == "true" ? Deadline.string(Date()) : try Self.deadlineArg(v)
+            }
             return try store.update(a.board) { b -> String in
                 let target: String?? = try into.map { $0 == "/" || $0 == "root" ? nil : try b.resolveBlock($0) }
                 var moved: [String] = []
@@ -205,6 +210,16 @@ public enum Tools {
                             if project == "true" { throw ToolError("--project にはフォルダを渡してください（外すときは --project false）") }
                             // "" や false で外す
                             b.setProject(project == "false" ? nil : project, of: id)
+                        }
+                        if dueArg != nil || startArg != nil {
+                            guard let blk = b.block(id), blk.kind == .note else { throw ToolError("\(ref) はノートではないので期限を付けられません") }
+                            let due = dueArg ?? blk.due
+                            if due == nil, startArg != nil { throw ToolError("\(ref) には期限がありません。--due も指定してください") }
+                            b.setDeadline(due: due, start: startArg ?? blk.start, of: id)
+                        }
+                        if let startedArg {
+                            guard b.block(id)?.due != nil else { throw ToolError("\(ref) には期限がありません（着手は期限のあるノートに付ける）") }
+                            b.setStarted(startedArg, of: id)
                         }
                         if let target {
                             if b.parentGroup(of: id)?.id != target {
@@ -299,5 +314,13 @@ public enum Tools {
         default:
             throw ToolError("unknown tool: \(name)")
         }
+    }
+
+    /// --due / --start の値。false か空で外す（nil）
+    static func deadlineArg(_ v: String) throws -> String? {
+        if v == "false" || v.isEmpty { return nil }
+        if v == "true" { throw ToolError("日付を渡してください（例: 12/20, 2026-12-20, +7。外すときは false）") }
+        guard let d = Deadline.parse(v) else { throw ToolError("\(v) を日付として読めません（例: 12/20, 2026-12-20, +7）") }
+        return d
     }
 }

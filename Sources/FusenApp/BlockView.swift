@@ -152,6 +152,7 @@ struct BlockView: View {
             }
             WorkNoteSummaries(links: block.links, scale: z)
             LinkChips(links: block.links, scale: z)
+            DeadlineFooter(model: model, block: block, scale: z, place: .board)
         }
         .font(.system(size: 13 * z))
         .padding(10 * z)

@@ -106,6 +106,9 @@ public enum Outline {
                 ("color", blk.color == defaultColor ? nil : blk.color.rawValue),
                 ("pin", blk.pinned ? "" : nil),
                 ("top", blk.alwaysOnTop ? "" : nil),
+                ("start", blk.due == nil ? nil : blk.start),
+                ("due", blk.due),
+                ("started", blk.due == nil ? nil : blk.started),
             ]))
             for t in blk.tasks {
                 lines.append(inner + "- [\(t.done ? "x" : " ")] " + escape(t.text) + attrs([("id", t.id)]))
@@ -302,6 +305,18 @@ public enum Outline {
                         created.insert(id)
                         summary.created.append(id)
                         incoming[parent ?? rootKey, default: []].append(id)
+                    }
+                    // 期限 {due=… start=…}（due= で外す）
+                    if let due = item.attrs["due"], board.block(id)?.kind == .note {
+                        let d = due.isEmpty ? nil : Deadline.parse(due)
+                        if !due.isEmpty && d == nil { throw ToolError("\(item.line) 行目: due=\(due) を日付として読めません") }
+                        let s = item.attrs["start"].flatMap { Deadline.parse($0) } ?? board.block(id)?.start
+                        board.setDeadline(due: d, start: s, of: id)
+                    }
+                    if let st = item.attrs["started"], board.block(id)?.due != nil {
+                        let d = st.isEmpty ? nil : Deadline.parse(st)
+                        if !st.isEmpty && d == nil { throw ToolError("\(item.line) 行目: started=\(st) を日付として読めません") }
+                        board.setStarted(d, of: id)
                     }
                     // 子
                     let nodeChildren = item.children.filter(\.isNode)

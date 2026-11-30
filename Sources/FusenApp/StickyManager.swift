@@ -80,7 +80,7 @@ final class StickyManager: NSObject, NSWindowDelegate {
         // ボタンはタイトルバーの部品として置く（中身に重ねると、アプリが前面にないときクリックが届かない）
         let toolbar = StickyHostingView(rootView: StickyToolbar(model: model, blockID: id,
                                                                 showInBoard: { [weak self] in self?.showInBoard(id) }))
-        toolbar.frame = NSRect(x: 0, y: 0, width: 56, height: 28)
+        toolbar.frame = NSRect(x: 0, y: 0, width: 80, height: 28)
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .trailing
         accessory.view = toolbar
@@ -183,6 +183,7 @@ struct StickyView: View {
                 }
                 WorkNoteSummaries(links: block.links)
                 LinkChips(links: block.links)
+                DeadlineFooter(model: model, block: block, scale: 14.0 / 12.0, place: .sticky)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
@@ -245,7 +246,14 @@ struct StickyToolbar: View {
 
     var body: some View {
         let top = model.board.block(blockID)?.alwaysOnTop ?? false
+        let hasDue = model.board.block(blockID)?.due != nil
         HStack(spacing: 8) {
+            Button { model.editDeadline(blockID, place: .sticky) } label: {
+                Image(systemName: hasDue ? "calendar.badge.clock" : "calendar")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.black.opacity(0.4))
+            }
+            .help(hasDue ? "期限を変更" : "期限を設定")
             Button(action: showInBoard) {
                 Image(systemName: "rectangle.portrait.and.arrow.forward")
                     .font(.system(size: 12))

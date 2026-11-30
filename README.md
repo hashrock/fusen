@@ -6,7 +6,7 @@
 
 ## ダウンロード
 
-**[Fusen 0.6.0 をダウンロード](https://github.com/hashrock/fusen/releases/download/v0.6.0/Fusen-0.6.0.zip)**
+**[Fusen 0.7.0 をダウンロード](https://github.com/hashrock/fusen/releases/download/v0.7.0/Fusen-0.7.0.zip)**
 （[リリース一覧](https://github.com/hashrock/fusen/releases/latest)）
 
 展開して `Fusen.app` をアプリケーションフォルダへ。Developer ID 署名と公証済み。
@@ -19,6 +19,7 @@
 - **アウトライン**: 左のサイドバーで図をツリーとして編集。ドラッグで並べ替え・別のグループへ移動
 - **自動レイアウト**: グループの中を整列し、矢印は左→右に流す
 - **タスク**: ノートの中で `- [ ] 文` と書いた行がチェックリストになる。本文とタスクは 1 枚の入力欄で、カーソルで行き来して書ける
+- **期限**: 着手予定日と完了予定日を付けると、ノートの下に期間・残り日数・経過率のバーが出る。期限が近いとオレンジ、過ぎると赤、タスクを全部終えると灰色。着手するまでは「着手する」ボタンが出て、予定日を過ぎても未着手ならオレンジで知らせる（タスクを 1 つ済みにしても着手扱い）。右クリックの「期限を設定…」か、日付の行・付箋のカレンダーボタンでカレンダーから選ぶ
 - **紐付け**: GitHub の Issue / PR（状態を色で表示）、ローカルフォルダ、herdr のターミナル、URL
 - **ノートから作業を始める**: 右クリックで work-notes の件を作る・プロジェクトのフォルダ（リポジトリ）を紐付ける・そのフォルダで herdr の space を作る
 - **work-notes のカード**: [work-notes](https://github.com/hashrock/work-notes) の `task.json` 1 つがカード 1 枚になる。フォルダをボードにドロップするか `fusen add --card <フォルダ>` で置くと、件名・status・本文・やること・next・記録・リンクが出て、エージェントが書き換えるたびに追従する
@@ -66,6 +67,8 @@ fusen set 認証 --done                      # ブロック・タスク・矢印
 fusen rm <ref>... [--deep]
 fusen connect Web API --label 呼ぶ
 fusen set 認証 --project ~/code/app       # 作業するリポジトリを紐付け
+fusen set 認証 --due 12/20 --start 11/25  # 期限と着手予定日（省くと今日。外すのは --due false）
+fusen set 認証 --started                  # 着手した（取り消すのは --started false）
 fusen new work-note 認証                  # ノートから work-notes の件を作ってリンク
 fusen new space 認証                      # 紐付けたフォルダで herdr の space を作る
 fusen layout [<group>]
