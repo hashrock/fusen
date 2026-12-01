@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// CLI の操作。9 つの動詞: ls（list_boards） show（read_board） apply（apply_outline） add set rm（remove） connect new layout
+// CLI の操作。10 の動詞: ls（list_boards） show（read_board） apply（apply_outline） add set rm（remove） connect new split layout
 // 対象は ID（ブロック・タスク・矢印・リンク共通）か、ブロックの名前で指す。
 // 引数は文字列（CLI）でも NSNumber / Bool / 配列でも受け付ける。
 
@@ -301,6 +301,19 @@ public enum Tools {
                 default:
                     throw ToolError("new の後は work-note か space")
                 }
+            }
+
+        case "split":
+            // work-notes のカードのやることの一部を、新しい件のカードに移す
+            let todos = try a.strings("todos").map { s -> Int in
+                guard let n = Int(s), n >= 1 else { throw ToolError("--todos は 1 から数えた番号（例: --todos 2,3）") }
+                return n - 1
+            }
+            let title = try a.require("title")
+            return try store.update(a.board) { b -> String in
+                let id = try b.resolveBlock(try a.require("ref"))
+                let made = try b.splitCard(id, todos: todos, title: title, slug: a.string("slug"))
+                return "split \(id) → card \(made.id) (\(made.source ?? ""))"
             }
 
         case "layout":

@@ -23,6 +23,7 @@ struct Parsed {
         "at": "at", "size": "size", "sides": "sides", "card": "card",
         "project": "project", "slug": "slug",
         "due": "due", "start": "start", "started": "started",
+        "todos": "todos", "title": "title",
     ]
 
     init(_ args: ArraySlice<String>) {
@@ -128,6 +129,9 @@ case "new":
     // fusen new work-note|space <ref>
     let what = p.arg(0, "work-note か space")
     run("new", p, ["what": what, "ref": p.arg(1, "対象の ID か名前")])
+case "split":
+    // fusen split <カード> --todos 2,3 --title "件名" [--slug s]
+    run("split", p, ["ref": p.arg(0, "分けるカードの ID か名前")])
 case "layout":
     run("layout", p, p.positional.first.map { ["ref": $0] } ?? [:])
 case let other?:

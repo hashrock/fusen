@@ -2,8 +2,9 @@ import AppKit
 import FusenCore
 import SwiftUI
 
-/// work-notes の task.json 1 つを表すカードの中身。fusen は読むだけで、書き換えは work-notes の CLI でする。
+/// work-notes の task.json 1 つを表すカードの中身。
 /// 表示している間は task.json を監視し、件名と高さをボードに反映する。
+/// やることはクリックで済みにでき、ダブルクリックで件名・本文・やることを編集できる（task.json に書く）。
 struct WorkNoteCardContent: View {
     let model: BoardModel
     let block: Block
@@ -35,10 +36,15 @@ struct WorkNoteCardContent: View {
                         .lineLimit(4)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(Array(note.todos.enumerated()), id: \.offset) { _, todo in
+                ForEach(Array(note.todos.enumerated()), id: \.offset) { i, todo in
                     HStack(spacing: 5 * scale) {
-                        Image(systemName: todo.done ? "checkmark.square.fill" : "square")
-                            .foregroundStyle(todo.done ? Color(red: 0.10, green: 0.50, blue: 0.22) : Color.black.opacity(0.5))
+                        Button { model.toggleCardTodo(i, of: block.id) } label: {
+                            Image(systemName: todo.done ? "checkmark.square.fill" : "square")
+                                .foregroundStyle(todo.done ? Color(red: 0.10, green: 0.50, blue: 0.22) : Color.black.opacity(0.5))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(todo.done ? "未完了に戻す" : "完了にする")
                         Text(todo.text)
                             .strikethrough(todo.done)
                             .foregroundStyle(Color.black.opacity(todo.done ? 0.4 : 0.85))
@@ -46,7 +52,6 @@ struct WorkNoteCardContent: View {
                     }
                     .font(.system(size: 12 * scale))
                     .frame(height: 20 * scale)
-                    .help("work-notes check で済みにする")
                 }
                 if !note.next.isEmpty {
                     HStack(spacing: 4 * scale) {
@@ -118,6 +123,45 @@ enum WorkNoteCardActions {
         } else {
             NSWorkspace.shared.open(folder)
         }
+    }
+
+    /// カードを分ける: 新しい件名と、移すやること（0 始まり）を聞く
+    @MainActor
+    static func askSplit(_ note: WorkNote) -> (title: String, todos: [Int])? {
+        let alert = NSAlert()
+        alert.messageText = "カードを分割"
+        alert.informativeText = "選んだやることを新しい work-notes の件に移し、2 枚目のカードを矢印でつなぎます。"
+        alert.addButton(withTitle: "分割")
+        alert.addButton(withTitle: "キャンセル")
+
+        let width: CGFloat = 320
+        let field = NSTextField(string: note.title)
+        field.placeholderString = "新しいカードの件名"
+        field.frame.size.width = width
+        let boxes = note.todos.map { todo -> NSButton in
+            let b = NSButton(checkboxWithTitle: todo.text, target: nil, action: nil)
+            b.lineBreakMode = .byTruncatingTail
+            b.toolTip = todo.text
+            return b
+        }
+        let stack = NSStackView(views: [field, NSTextField(labelWithString: "移すやること:")] + boxes)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        field.widthAnchor.constraint(equalToConstant: width).isActive = true
+        for b in boxes { b.widthAnchor.constraint(lessThanOrEqualToConstant: width).isActive = true }
+        stack.frame.size = stack.fittingSize
+        alert.accessoryView = stack
+        alert.window.initialFirstResponder = field
+
+        while alert.runModal() == .alertFirstButtonReturn {
+            let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let picked = boxes.indices.filter { boxes[$0].state == .on }
+            if !title.isEmpty, !picked.isEmpty { return (title, picked) }
+            NSSound.beep()
+        }
+        return nil
     }
 
     /// work-notes のフォルダを選ぶ

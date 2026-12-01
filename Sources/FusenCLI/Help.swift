@@ -15,6 +15,8 @@ Usage:
   fusen connect <from> <to> [--label l] [--sides right,left]
   fusen new work-note <ref> [--slug s]   ノートから work-notes の件を作ってリンクする
   fusen new space <ref>            紐付けたプロジェクトのフォルダで herdr の space を作る
+  fusen split <カード> --todos 2,3 --title 件名 [--slug s]
+                                   カードのやることを新しい work-notes の件に移し、2 枚目のカードを矢印でつなぐ
   fusen layout [<group>]           自動レイアウト（省略で図全体）
   fusen --skill                    Agent Skill: エージェント向けの使い方
 
@@ -106,9 +108,16 @@ fusen add --card "$(work-notes path fix-login)" [--in <グループ>]
 ```
 
 カードには task.json の title・status・body・todos・next・記録・links が出て、task.json が書き換わる
-たびに追従する。中身を変えるのは work-notes の CLI（`work-notes next/todo/check/body/link/status`）で、
-fusen からは変えない。`show` ではカードが `- card: <フォルダ> "件名"` と、その下の `> status · todos · next`
+たびに追従する。エージェントが中身を変えるのは work-notes の CLI（`work-notes next/todo/check/body/link/status`）。
+アプリでは本人がカードをダブルクリックして件名・本文・やることを直したり、やることを済みにしたりできる（task.json に書く）。`show` ではカードが `- card: <フォルダ> "件名"` と、その下の `> status · todos · next`
 の行で出る。アウトラインでも `- card: <フォルダ>` と書けば置ける（矢印は `→` を子に書く）。
+
+1 枚のカードを 2 枚に分けるときは `split`。選んだやること（1 から数えた番号）だけを持つ work-notes の件と
+カードを作り、元のカードの右に置いて矢印でつなぐ。元の task.json からそのやることは消える。
+
+```sh
+fusen split <カード> --todos 6 --title "[publish] …" [--slug publish-x]
+```
 
 既存のノートに要約 1 行を出すだけなら `fusen set <ref> --link <フォルダ>`。
 

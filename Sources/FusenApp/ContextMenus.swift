@@ -15,6 +15,20 @@ enum ContextMenus {
                 model.editingID = id
             }
         } else if block.isCard {
+            let note = model.cardNote(id)
+            if let note {
+                menu.add("編集") { model.beginEditing(id) }
+                menu.submenu("status") { sub in
+                    for s in ["active", "done", "dropped"] {
+                        sub.add(s, checked: note.status.label == s) { model.setCardStatus(s, of: id) }
+                    }
+                }
+                if !note.todos.isEmpty {
+                    menu.add("カードを分割…") {
+                        if let r = WorkNoteCardActions.askSplit(note) { model.splitCard(id, todos: r.todos, title: r.title) }
+                    }
+                }
+            }
             menu.add("context.md を開く") { WorkNoteCardActions.open(block.source) }
             menu.add("フォルダを開く") { WorkNoteCardActions.open(block.source, contextFirst: false) }
             menu.add(block.pinned ? "デスクトップから外す" : "デスクトップにピン留め") { model.togglePin(id) }
@@ -109,6 +123,16 @@ enum ContextMenus {
         return menu
     }
 
+    static func forEdge(_ edge: FusenCore.Edge, model: BoardModel) -> NSMenu {
+        let menu = NSMenu()
+        let id = edge.id
+        menu.add(edge.label?.isEmpty == false ? "ラベルを編集…" : "ラベルを付ける…") { EdgeActions.editLabel(id, model: model) }
+        menu.add("向きを反転") { model.reverseEdge(id) }
+        menu.addItem(.separator())
+        menu.add("矢印を削除") { model.removeEdge(id) }
+        return menu
+    }
+
     static func forCanvas(at boardPoint: CGPoint, model: BoardModel) -> NSMenu {
         let menu = NSMenu()
         menu.add("ここにブロックを追加") {
@@ -138,6 +162,25 @@ enum ContextMenus {
         let text = board.block(otherID)?.text ?? otherID
         let short = text.split(separator: "\n").first.map(String.init) ?? otherID
         return (outgoing ? "→ " : "← ") + String(short.prefix(24))
+    }
+}
+
+@MainActor
+enum EdgeActions {
+    /// 矢印のラベルを聞いて付ける（空にすると外す）
+    static func editLabel(_ id: String, model: BoardModel) {
+        guard let edge = model.board.edges.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "矢印のラベル"
+        alert.informativeText = "空にするとラベルを外します。"
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "キャンセル")
+        let field = NSTextField(string: edge.label ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        model.setEdgeLabel(field.stringValue, of: id)
     }
 }
 

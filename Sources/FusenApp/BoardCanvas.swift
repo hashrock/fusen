@@ -6,6 +6,7 @@ import SwiftUI
 /// - 背景ドラッグ / 中クリックドラッグ / トラックパッドの2本指スクロール: パン
 /// - マウスホイール / ピンチ / ⌘+スクロール: ズーム
 /// - 背景ダブルクリック: ブロック追加
+/// - 矢印をクリック: 選択（Delete で削除）/ ダブルクリック: ラベルを編集 / 右クリック: メニュー
 struct BoardCanvas: View {
     @Bindable var model: BoardModel
     @State private var linkDrag: LinkDrag?
@@ -231,8 +232,14 @@ struct CanvasEventCatcher: NSViewRepresentable {
                     model.selectAll()
                     return nil
                 }
-                if event.keyCode == 53, !model.selection.isEmpty {   // Esc
+                if event.keyCode == 53, !model.selection.isEmpty || model.selectedEdge != nil {   // Esc
                     model.selection = []
+                    model.selectedEdge = nil
+                    return nil
+                }
+                // 矢印を選んでいれば Delete / Backspace で消す（矢印のクリックではキャンバスにフォーカスが移らないので、ここで拾う）
+                if event.keyCode == 51 || event.keyCode == 117, let e = model.selectedEdge, model.editingID == nil {
+                    model.removeEdge(e)
                     return nil
                 }
                 return event
@@ -241,6 +248,17 @@ struct CanvasEventCatcher: NSViewRepresentable {
                 // control+クリック = 右クリック
                 guard inside else { return event }
                 showContextMenu(at: p, event: event, model: model)
+                return nil
+
+            case .leftMouseDown:
+                guard inside else { return event }
+                // 矢印の上なら選ぶ（ダブルクリックでラベルを編集）。それ以外のクリックでは矢印の選択を外す
+                guard let edge = model.edge(atView: p) else {
+                    model.selectedEdge = nil
+                    return event
+                }
+                model.selectEdge(edge.id)
+                if event.clickCount >= 2 { EdgeActions.editLabel(edge.id, model: model) }
                 return nil
 
             default:
@@ -253,7 +271,12 @@ struct CanvasEventCatcher: NSViewRepresentable {
         @MainActor
         private func showContextMenu(at p: CGPoint, event: NSEvent, model: BoardModel) {
             let menu: NSMenu
-            if let block = model.block(atView: p) {
+            let hit = model.block(atView: p)
+            if hit?.isGroup != false, let edge = model.edge(atView: p) {
+                // ノートより奥・グループより手前に描いている矢印
+                model.selectEdge(edge.id)
+                menu = ContextMenus.forEdge(edge, model: model)
+            } else if let block = hit {
                 model.selectBlock(atView: p)
                 menu = ContextMenus.forBlock(block, model: model)
             } else {
@@ -281,6 +304,7 @@ struct EdgeLayer: View {
             uniquingKeysWith: { a, _ in a }
         )
         let zoom = model.scale
+        let selectedEdge = model.selectedEdge
         let target = linkDrag.flatMap { model.portTarget(atView: $0.point, excluding: $0.from) }
         Canvas { ctx, _ in
             let color = Color.primary.opacity(0.55)
@@ -290,7 +314,9 @@ struct EdgeLayer: View {
                 let curve = EdgeCurve(start: sides.from.point(in: a), startNormal: sides.from.normal,
                                       end: sides.to.point(in: b), endNormal: sides.to.normal,
                                       minHandle: 30 * zoom)
-                drawArrow(ctx, curve, color: color, dashed: false, zoom: zoom)
+                let selected = edge.id == selectedEdge
+                drawArrow(ctx, curve, color: selected ? .accentColor : color, dashed: false, zoom: zoom,
+                          width: selected ? 2.5 : 1.5)
                 if let label = edge.label, !label.isEmpty {
                     let mid = curve.point(at: 0.5)
                     let text = ctx.resolve(Text(label).font(.system(size: 11 * zoom)).foregroundStyle(.secondary))
@@ -325,7 +351,8 @@ struct EdgeLayer: View {
         }
     }
 
-    private func drawArrow(_ ctx: GraphicsContext, _ c: EdgeCurve, color: Color, dashed: Bool, zoom: CGFloat) {
+    private func drawArrow(_ ctx: GraphicsContext, _ c: EdgeCurve, color: Color, dashed: Bool, zoom: CGFloat,
+                           width: CGFloat = 1.5) {
         let scale = min(max(zoom, 0.5), 2)
         let len: CGFloat = 10 * scale
         let angle = c.endAngle
@@ -335,7 +362,7 @@ struct EdgeLayer: View {
         line.move(to: c.start)
         line.addCurve(to: base, control1: c.control1, control2: c.control2)
         ctx.stroke(line, with: .color(color),
-                   style: StrokeStyle(lineWidth: 1.5 * scale, lineCap: .round, dash: dashed ? [5, 4] : []))
+                   style: StrokeStyle(lineWidth: width * scale, lineCap: .round, dash: dashed ? [5, 4] : []))
 
         let spread = CGFloat.pi / 7
         var head = Path()
