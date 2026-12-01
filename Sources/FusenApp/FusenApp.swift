@@ -137,7 +137,7 @@ struct BoardCommands: Commands {
             Divider()
             Button("削除") { model?.deleteSelection() }
                 .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(noSelection || model?.editingID != nil)
+                .disabled((noSelection && model?.selectedEdge == nil) || model?.editingID != nil)
             Button("タスクを追加") {
                 if let model, let id = model.selection.first, model.board.block(id)?.isGroup == false {
                     model.addTask(to: id)

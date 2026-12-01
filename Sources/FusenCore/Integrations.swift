@@ -24,7 +24,8 @@ extension WorkNotes {
     }
 
     /// `work-notes new` と同じ形で件を作る（日付つきのフォルダ・task.json・context.md）。フォルダを ~ 付きで返す
-    public static func create(slug: String, title: String, body: String = "", links: [String] = [],
+    /// todos は task.json の todos にそのまま入れる項目（{"text", "done"} など）
+    public static func create(slug: String, title: String, body: String = "", links: [String] = [], todos: [Any] = [],
                               root: URL = rootDirectory(), now: Date = Date()) throws -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -36,6 +37,7 @@ extension WorkNotes {
         var task: [String: Any] = ["title": title, "status": "active", "next": "", "records": [Any]()]
         if !body.isEmpty { task["body"] = body }
         if !links.isEmpty { task["links"] = links }
+        if !todos.isEmpty { task["todos"] = todos }
         var data = try JSONSerialization.data(withJSONObject: task, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         data.append(0x0A)
         try data.write(to: dir.appendingPathComponent("task.json"), options: .atomic)

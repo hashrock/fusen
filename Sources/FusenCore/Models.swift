@@ -87,6 +87,40 @@ public struct Board: Codable, Equatable, Sendable {
         return edge
     }
 
+    /// 矢印の曲線。frame でブロックの矩形を変換できる（画面座標で当たり判定するときなど）
+    public func curve(for edge: Edge, frame: (Block) -> CGRect = { $0.frame }, minHandle: CGFloat = 30) -> EdgeCurve? {
+        guard let from = block(edge.from), let to = block(edge.to) else { return nil }
+        let a = frame(from), b = frame(to)
+        let sides = edge.resolvedSides(from: a, to: b)
+        return EdgeCurve(start: sides.from.point(in: a), startNormal: sides.from.normal,
+                         end: sides.to.point(in: b), endNormal: sides.to.normal, minHandle: minHandle)
+    }
+
+    /// p から tolerance 以内にある矢印（手前に描かれる後のものを優先）
+    public func edge(at p: CGPoint, tolerance: CGFloat = 6, frame: (Block) -> CGRect = { $0.frame },
+                     minHandle: CGFloat = 30) -> Edge? {
+        var best: (edge: Edge, d: CGFloat)?
+        for e in edges.reversed() {
+            guard let c = curve(for: e, frame: frame, minHandle: minHandle) else { continue }
+            let d = c.distance(to: p)
+            if d <= tolerance, d < (best?.d ?? .infinity) { best = (e, d) }
+        }
+        return best?.edge
+    }
+
+    /// 矢印の向きを逆にする（出入りの辺も入れ替える）。逆向きの矢印が既にあれば何もしない
+    @discardableResult
+    public mutating func reverseEdge(_ id: String) -> Bool {
+        guard let i = edges.firstIndex(where: { $0.id == id }) else { return false }
+        let e = edges[i]
+        guard !edges.contains(where: { $0.from == e.to && $0.to == e.from }) else { return false }
+        edges[i].from = e.to
+        edges[i].to = e.from
+        edges[i].fromSide = e.toSide
+        edges[i].toSide = e.fromSide
+        return true
+    }
+
     /// 座標指定なしで追加するときの置き場所（最後のノートの右隣）。
     public func nextFreePosition() -> (x: Double, y: Double) {
         guard let last = blocks.last(where: { !$0.isGroup }) ?? blocks.last else { return (80, 80) }
@@ -530,6 +564,25 @@ public struct EdgeCurve: Equatable, Sendable {
         let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
         return CGPoint(x: a * start.x + b * control1.x + c * control2.x + d * end.x,
                        y: a * start.y + b * control1.y + c * control2.y + d * end.y)
+    }
+
+    /// p から曲線までのおおよその距離（折れ線で近似）
+    public func distance(to p: CGPoint, segments: Int = 32) -> CGFloat {
+        var best = CGFloat.infinity
+        var prev = start
+        for i in 1...max(1, segments) {
+            let cur = point(at: CGFloat(i) / CGFloat(max(1, segments)))
+            best = min(best, Self.segmentDistance(p, prev, cur))
+            prev = cur
+        }
+        return best
+    }
+
+    static func segmentDistance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x, dy = b.y - a.y
+        let len2 = dx * dx + dy * dy
+        let t = len2 > 0 ? min(max(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0), 1) : 0
+        return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
     }
 
     /// 終点での進行方向（矢じりの向き）

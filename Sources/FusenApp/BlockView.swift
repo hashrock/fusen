@@ -63,6 +63,8 @@ struct BlockView: View {
                 let text = draft
                 if block.isGroup {
                     if text != block.text { model.updateBlock(block.id) { $0.text = text } }
+                } else if block.isCard {
+                    model.setCardMarkdown(text, of: block.id)
                 } else {
                     model.setNoteMarkdown(text, of: block.id)
                 }
@@ -115,7 +117,17 @@ struct BlockView: View {
     }
 
     @ViewBuilder private var noteContent: some View {
-        if block.isCard {
+        if block.isCard && isEditing {
+            // 件名（1 行目）・本文・やること（`- [ ] 文`）を 1 枚で書き、終えたら task.json に書く
+            NoteEditor(text: $draft, fontSize: 13 * z, focusOnAppear: true, onDone: endEditing)
+                .onAppear {
+                    startDraft()
+                    model.editCursor = .end
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .font(.system(size: 13 * z))
+                .padding(10 * z)
+        } else if block.isCard {
             WorkNoteCardContent(model: model, block: block, scale: z)
         } else {
             plainNoteContent
@@ -174,6 +186,10 @@ struct BlockView: View {
             draft = block.text
             return
         }
+        if block.isCard {
+            draft = WorkNoteMarkdown.compose(model.cardNote(block.id) ?? WorkNote(title: block.text))
+            return
+        }
         var md = NoteMarkdown.compose(text: block.text, tasks: block.tasks)
         if model.editCursor == .newTask { md += (md.isEmpty ? "" : "\n") + "- [ ] " }
         draft = md
@@ -204,9 +220,13 @@ struct BlockView: View {
 
     /// ノート: 本文を編集。グループ: タイトル部分なら名前を編集、それ以外ならそこにノートを追加。
     private func doubleClick(at loc: CGPoint) {
-        // カードは fusen からは書き換えない。context.md（なければフォルダ）を開く
+        // カードは task.json を読めていれば件名・本文・やることを編集する。読めなければ context.md（なければフォルダ）を開く
         if block.isCard {
-            WorkNoteCardActions.open(block.source)
+            if model.cardNote(block.id) != nil {
+                model.beginEditing(block.id)
+            } else {
+                WorkNoteCardActions.open(block.source)
+            }
             return
         }
         if block.isGroup && loc.y - viewFrame.minY > titleBand {

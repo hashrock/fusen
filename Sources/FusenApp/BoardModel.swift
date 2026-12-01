@@ -27,6 +27,8 @@ final class BoardModel: Identifiable {
 
     private(set) var board: Board
     var selection: Set<String> = []
+    /// 選択中の矢印（ブロックを選ぶと外れる）
+    var selectedEdge: String?
     var editingID: String?
     /// 次に編集を始めるノートのどこにカーソルを置くか
     var editCursor: EditCursor = .end
@@ -45,6 +47,7 @@ final class BoardModel: Identifiable {
     /// クリックでの選択。⇧ / ⌘ を押していれば足したり外したりする
     func click(_ id: String) {
         if editingID != id { editingID = nil }
+        selectedEdge = nil
         if Self.additiveModifier {
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
         } else {
@@ -57,6 +60,7 @@ final class BoardModel: Identifiable {
         if marquee == nil {
             marqueeBase = Self.additiveModifier ? selection : []
             editingID = nil
+            selectedEdge = nil
             }
         let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
         marquee = r
@@ -74,6 +78,7 @@ final class BoardModel: Identifiable {
 
     func selectAll() {
         editingID = nil
+        selectedEdge = nil
         selection = Set(board.blocks.map(\.id))
     }
 
@@ -153,7 +158,22 @@ final class BoardModel: Identifiable {
     func selectBlock(atView p: CGPoint) {
         guard let blk = block(atView: p) else { return }
         if editingID != blk.id { editingID = nil }
+        selectedEdge = nil
         if !selection.contains(blk.id) { selection = [blk.id] }
+    }
+
+    /// ビュー座標 p にある矢印。ノートとその接続点の近くは除く（ノートのクリック・接続のドラッグを優先する）
+    func edge(atView p: CGPoint) -> FusenCore.Edge? {
+        let nearNote = notes.contains { toView($0.frame).insetBy(dx: -20, dy: -20).contains(p) }
+        guard !nearNote else { return nil }
+        return board.edge(at: p, tolerance: 6, frame: { self.toView($0.frame) }, minHandle: 30 * scale)
+    }
+
+    /// 矢印を選ぶ（ブロックの選択と編集は外す）
+    func selectEdge(_ id: String) {
+        editingID = nil
+        selection = []
+        selectedEdge = id
     }
 
     /// 接続ドラッグ中、ビュー座標 p の下（少し外側まで含む）にあるブロックと、入る辺
@@ -255,7 +275,12 @@ final class BoardModel: Identifiable {
     }
 
     func deleteSelection() {
-        guard editingID == nil, !selection.isEmpty else { return }
+        guard editingID == nil else { return }
+        if let e = selectedEdge {
+            removeEdge(e)
+            return
+        }
+        guard !selection.isEmpty else { return }
         delete(selection)
     }
 
@@ -445,6 +470,54 @@ final class BoardModel: Identifiable {
         return offset > 0
     }
 
+    /// カードの task.json（読めていなければ nil）
+    func cardNote(_ id: String) -> WorkNote? {
+        board.block(id)?.source.flatMap { WorkNoteStore.shared.note(for: $0) }
+    }
+
+    /// 編集した Markdown（1 行目が件名、`- [ ] 文` がやること）を task.json に書く
+    func setCardMarkdown(_ markdown: String, of id: String) {
+        guard let src = board.block(id)?.source else { return }
+        let current = cardNote(id)
+        let (parsedTitle, body, todos) = WorkNoteMarkdown.parse(markdown)
+        let title = parsedTitle.isEmpty ? (current?.title ?? "") : parsedTitle
+        guard title != current?.title || body != current?.body || todos != current?.todos else { return }
+        writeCard(src) { try WorkNotes.setContent(folder: src, title: title, body: body, todos: todos) }
+    }
+
+    /// カードのやること（index 番目）の済み / 未済みを切り替える
+    func toggleCardTodo(_ index: Int, of id: String) {
+        guard let src = board.block(id)?.source, let todos = cardNote(id)?.todos, todos.indices.contains(index) else { return }
+        let done = !todos[index].done
+        writeCard(src) { try WorkNotes.setTodo(folder: src, index: index, done: done) }
+    }
+
+    func setCardStatus(_ status: String, of id: String) {
+        guard let src = board.block(id)?.source else { return }
+        writeCard(src) { try WorkNotes.setStatus(folder: src, status: status) }
+    }
+
+    /// カードのやることの一部を新しい work-notes の件に移し、2 枚目のカードを右隣に置いて矢印でつなぐ
+    func splitCard(_ id: String, todos: [Int], title: String) {
+        let src = board.block(id)?.source
+        var made: Block?
+        attempt { made = try $0.splitCard(id, todos: todos, title: title) }
+        if let src { WorkNoteStore.shared.ensure(src, force: true) }
+        if let made {
+            selection = [made.id]
+            reveal(made.id)
+        }
+    }
+
+    private func writeCard(_ source: String, _ body: () throws -> Void) {
+        do {
+            try body()
+        } catch {
+            showError(error)
+        }
+        WorkNoteStore.shared.ensure(source, force: true)
+    }
+
     func autoLayout(_ group: String?) {
         mutate { Layout.layout(&$0, container: group) }
     }
@@ -453,6 +526,7 @@ final class BoardModel: Identifiable {
 
     /// ノートの編集を始める（本文とタスクを 1 枚で）
     func beginEditing(_ blockID: String, at cursor: EditCursor = .end) {
+        selectedEdge = nil
         selection = [blockID]
         editCursor = cursor
         editingID = blockID
@@ -487,6 +561,18 @@ final class BoardModel: Identifiable {
 
     func removeEdge(_ id: String) {
         mutate { $0.edges.removeAll { $0.id == id } }
+        if selectedEdge == id { selectedEdge = nil }
+    }
+
+    func setEdgeLabel(_ label: String, of id: String) {
+        let l = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        mutate { b in
+            if let i = b.edges.firstIndex(where: { $0.id == id }) { b.edges[i].label = l.isEmpty ? nil : l }
+        }
+    }
+
+    func reverseEdge(_ id: String) {
+        mutate { $0.reverseEdge(id) }
     }
 
     func togglePin(_ id: String) {
@@ -511,12 +597,16 @@ final class BoardModel: Identifiable {
         do {
             try body(&next)
         } catch {
-            let alert = NSAlert()
-            alert.messageText = (error as? LocalizedError)?.errorDescription ?? "\(error)"
-            alert.runModal()
+            showError(error)
             return
         }
         mutate { $0 = next }
+    }
+
+    func showError(_ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+        alert.runModal()
     }
 
     func createWorkNote(for blockID: String) {
@@ -632,6 +722,7 @@ final class BoardModel: Identifiable {
         guard next != board else { return }
         board = next
         selection = selection.filter { next.block($0) != nil }
+        if let e = selectedEdge, !next.edges.contains(where: { $0.id == e }) { selectedEdge = nil }
         if let e = editingID, next.block(e) == nil { editingID = nil }
         onBoardChanged?(next)
     }

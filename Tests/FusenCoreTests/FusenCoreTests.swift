@@ -407,3 +407,97 @@ import Testing
     #expect(board.blocks[0].due == nil && board.blocks[0].start == nil && board.blocks[0].started == nil)
     #expect(board.blocks[0].height == 100)
 }
+
+@Test func workNoteCardEdit() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("wn-edit-\(UUID().uuidString)")
+    let dir = root.appendingPathComponent("2026-11-28-fix")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let json = #"{"title":"直す","status":"active","next":"PR","body":"本文","todos":[{"text":"a","done":true,"id":"x1"},{"text":"b"}],"records":[],"extra":1}"#
+    try Data(json.utf8).write(to: dir.appendingPathComponent("task.json"))
+
+    // Markdown との往復
+    let note = try #require(WorkNotes.readNote(folder: dir.path))
+    let md = WorkNoteMarkdown.compose(note)
+    #expect(md == "直す\n本文\n- [x] a\n- [ ] b")
+    let parsed = WorkNoteMarkdown.parse(md)
+    #expect(parsed.title == "直す" && parsed.body == "本文" && parsed.todos == note.todos)
+
+    // 書き換えても知らない項目は残る。同じ文のやることは元の項目を引き継ぐ
+    let edited = WorkNoteMarkdown.parse("直した\n\n新しい本文\n- [x] a\n- [ ] c")
+    try WorkNotes.setContent(folder: dir.path, title: edited.title, body: edited.body, todos: edited.todos)
+    let raw = try WorkNotes.readJSON(folder: dir.path)
+    #expect(raw["extra"] as? Int == 1)
+    #expect(raw["next"] as? String == "PR")
+    let todos = try #require(raw["todos"] as? [[String: Any]])
+    #expect(todos.count == 2)
+    #expect(todos[0]["id"] as? String == "x1")
+    let after = try #require(WorkNotes.readNote(folder: dir.path))
+    #expect(after.title == "直した")
+    #expect(after.body == "新しい本文")
+    #expect(after.todos == [.init(text: "a", done: true), .init(text: "c", done: false)])
+
+    try WorkNotes.setTodo(folder: dir.path, index: 1, done: true)
+    #expect(WorkNotes.readNote(folder: dir.path)?.todos[1].done == true)
+    #expect(throws: ToolError.self) { try WorkNotes.setTodo(folder: dir.path, index: 5, done: true) }
+    try WorkNotes.setStatus(folder: dir.path, status: "done")
+    #expect(WorkNotes.readNote(folder: dir.path)?.status == .done)
+}
+
+@Test func workNoteCardSplit() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("wn-split-\(UUID().uuidString)")
+    let dir = root.appendingPathComponent("2026-11-28-fix")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let json = #"{"title":"直す","status":"active","todos":[{"text":"editor"},{"text":"publish","done":true,"id":"p"},{"text":"docs"}]}"#
+    try Data(json.utf8).write(to: dir.appendingPathComponent("task.json"))
+
+    var board = Board(id: "t", name: "t")
+    var card = Block.card(source: dir.path)
+    card.id = "c"
+    board.blocks.append(card)
+    var copy = board
+    #expect(throws: ToolError.self) { try copy.splitCard("c", todos: [], title: "x") }
+    #expect(throws: ToolError.self) { try copy.splitCard("c", todos: [9], title: "x") }
+    #expect(throws: ToolError.self) { try copy.splitCard("c", todos: [1], title: " ") }
+
+    let made = try board.splitCard("c", todos: [1, 2], title: "[publish] 公開")
+    // 元の件からは消え、新しい件に同じ項目で入る（同じ場所に作る）
+    #expect(WorkNotes.readNote(folder: dir.path)?.todos == [.init(text: "editor", done: false)])
+    let src = try #require(made.source)
+    let moved = try #require(WorkNotes.readNote(folder: src))
+    #expect(moved.title == "[publish] 公開")
+    #expect(moved.todos == [.init(text: "publish", done: true), .init(text: "docs", done: false)])
+    let raw = try WorkNotes.readJSON(folder: src)
+    #expect((raw["todos"] as? [[String: Any]])?.first?["id"] as? String == "p")
+    #expect(URL(fileURLWithPath: (src as NSString).expandingTildeInPath).deletingLastPathComponent().standardizedFileURL.path
+            == root.standardizedFileURL.path)
+    // 右隣に置いて矢印でつなぐ
+    #expect(made.isCard)
+    #expect(made.x > board.block("c")!.x)
+    #expect(board.edges.contains { $0.from == "c" && $0.to == made.id })
+}
+
+@Test func edgeHitAndReverse() {
+    var board = Board(id: "t", name: "t", blocks: [
+        Block(id: "a", x: 0, y: 0, width: 100, height: 100),
+        Block(id: "b", x: 300, y: 0, width: 100, height: 100),
+    ])
+    let e = board.connect("a", "b")!
+    // 右の辺の中点 (100,50) から左の辺の中点 (300,50) へ
+    #expect(board.edge(at: CGPoint(x: 200, y: 52))?.id == e.id)
+    #expect(board.edge(at: CGPoint(x: 200, y: 90)) == nil)
+    // 拡大した座標でも当たる
+    let scaled = board.edge(at: CGPoint(x: 400, y: 104), frame: {
+        CGRect(x: $0.x * 2, y: $0.y * 2, width: $0.width * 2, height: $0.height * 2)
+    }, minHandle: 60)
+    #expect(scaled?.id == e.id)
+
+    board.edges[0].fromSide = .right
+    #expect(board.reverseEdge(e.id))
+    #expect(board.edges[0].from == "b" && board.edges[0].to == "a")
+    #expect(board.edges[0].toSide == .right && board.edges[0].fromSide == nil)
+    // 逆向きが既にあれば反転しない
+    board.connect("a", "b")
+    #expect(!board.reverseEdge(e.id))
+}
