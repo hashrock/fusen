@@ -148,10 +148,10 @@ struct StickyView: View {
     let blockID: String
     let showInBoard: () -> Void
 
-    @State private var draft = ""
-    @State private var focused = false
-    @State private var editing = false
-    @State private var cursor: Int?
+    @ViewState private var draft = ""
+    @ViewState private var focused = false
+    @ViewState private var editing = false
+    @ViewState private var cursor: Int?
 
     var body: some View {
         if let block = model.board.block(blockID), block.isCard {

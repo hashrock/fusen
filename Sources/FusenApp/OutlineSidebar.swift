@@ -6,9 +6,9 @@ import UniformTypeIdentifiers
 /// 図の木構造（グループ → ノート → タスク）を編集するサイドバー。キャンバスと選択を共有する。
 struct OutlineSidebar: View {
     let model: BoardModel
-    @State private var collapsed: Set<String> = []
-    @State private var renamingID: String?
-    @State private var dropTarget: String?
+    @ViewState private var collapsed: Set<String> = []
+    @ViewState private var renamingID: String?
+    @ViewState private var dropTarget: String?
 
     struct Row: Identifiable {
         enum Kind { case group, note, task, card }
@@ -122,7 +122,7 @@ struct OutlineRow: View {
     let startRename: () -> Void
     let endRename: () -> Void
 
-    @State private var draft = ""
+    @ViewState private var draft = ""
     @FocusState private var focused: Bool
 
     private var isSelected: Bool {

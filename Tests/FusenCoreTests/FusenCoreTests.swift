@@ -494,10 +494,12 @@ import Testing
     #expect(scaled?.id == e.id)
 
     board.edges[0].fromSide = .right
-    #expect(board.reverseEdge(e.id))
+    let reversed = board.reverseEdge(e.id)
+    #expect(reversed)
     #expect(board.edges[0].from == "b" && board.edges[0].to == "a")
     #expect(board.edges[0].toSide == .right && board.edges[0].fromSide == nil)
     // 逆向きが既にあれば反転しない
     board.connect("a", "b")
-    #expect(!board.reverseEdge(e.id))
+    let reversedAgain = board.reverseEdge(e.id)
+    #expect(!reversedAgain)
 }
