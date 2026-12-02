@@ -21,7 +21,7 @@ struct DeadlineFooter: View {
     var body: some View {
         // 日付が変わったら表示を進める
         TimelineView(.periodic(from: .now, by: 600)) { ctx in
-            if let s = block.deadline(today: ctx.date) {
+            if let s = model.deadline(of: block.id, today: ctx.date) {
                 content(s)
                     .onTapGesture { model.deadlinePopover = DeadlinePopover(blockID: block.id, place: place) }
                     .help(helpText(s))
@@ -44,7 +44,7 @@ struct DeadlineFooter: View {
         if let st = block.started.flatMap(Deadline.date) {
             lines.append("着手 \(Self.format(st)) ・ 経過 \(Int((s.progress * 100).rounded()))%")
         } else if s.started {
-            lines.append("タスクを済みにしたので着手扱い ・ 経過 \(Int((s.progress * 100).rounded()))%")
+            lines.append("\(block.isCard ? "着手済み" : "タスクを済みにしたので着手扱い") ・ 経過 \(Int((s.progress * 100).rounded()))%")
         }
         return lines.joined(separator: "\n")
     }
@@ -165,7 +165,11 @@ struct DeadlineEditor: View {
                     Text("\(DeadlineFooter.format(st)) に着手").foregroundStyle(.secondary)
                     Spacer()
                     Button("着手を取り消す") { model.setStarted(nil, of: blockID) }
-                } else if block?.tasks.contains(where: \.done) == true {
+                } else if block?.isCard == true, model.cardNote(blockID)?.status != .planned {
+                    Text("着手済み").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("着手を取り消す") { model.setStarted(nil, of: blockID) }
+                } else if model.deadline(of: blockID)?.started == true {
                     Text("タスクを済みにしたので着手扱い").foregroundStyle(.secondary)
                 } else {
                     Text("未着手").foregroundStyle(.secondary)
@@ -190,8 +194,8 @@ struct DeadlineEditor: View {
         .onAppear { DispatchQueue.main.async { calendarFocused = true } }
     }
 
-    private var currentDue: Date? { block?.due.flatMap(Deadline.date) }
-    private var currentStart: Date? { block?.start.flatMap(Deadline.date) }
+    private var currentDue: Date? { model.deadlineDates(of: blockID).due.flatMap(Deadline.date) }
+    private var currentStart: Date? { model.deadlineDates(of: blockID).start.flatMap(Deadline.date) }
 
     private var dueBinding: Binding<Date> {
         Binding(

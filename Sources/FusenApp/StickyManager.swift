@@ -155,10 +155,30 @@ struct StickyView: View {
 
     var body: some View {
         if let block = model.board.block(blockID), block.isCard {
-            WorkNoteCardContent(model: model, block: block)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(block.color.fill.ignoresSafeArea())
-                .environment(\.colorScheme, .light)
+            Group {
+                if editing {
+                    // 件名・本文・やることを 1 枚で書き、書き終えたら task.json に書く
+                    NoteEditor(text: $draft, fontSize: 14, focusOnAppear: true, endsOnWindowResign: true,
+                               onFocusChange: { f in
+                                   guard !f else { return }
+                                   model.setCardMarkdown(draft, of: blockID)
+                                   editing = false
+                               },
+                               onDone: { NSApp.keyWindow?.makeFirstResponder(nil) })
+                        .padding(10)
+                } else {
+                    WorkNoteCardContent(model: model, block: block, place: .sticky)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            guard let note = model.cardNote(blockID) else { return }
+                            draft = WorkNoteMarkdown.compose(note)
+                            editing = true
+                        }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(block.color.fill.ignoresSafeArea())
+            .environment(\.colorScheme, .light)
         } else if let block = model.board.block(blockID) {
             VStack(alignment: .leading, spacing: 8) {
                 if editing {
@@ -246,7 +266,7 @@ struct StickyToolbar: View {
 
     var body: some View {
         let top = model.board.block(blockID)?.alwaysOnTop ?? false
-        let hasDue = model.board.block(blockID)?.due != nil
+        let hasDue = model.deadline(of: blockID) != nil
         HStack(spacing: 8) {
             Button { model.editDeadline(blockID, place: .sticky) } label: {
                 Image(systemName: hasDue ? "calendar.badge.clock" : "calendar")

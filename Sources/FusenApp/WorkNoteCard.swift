@@ -9,6 +9,7 @@ struct WorkNoteCardContent: View {
     let model: BoardModel
     let block: Block
     var scale: CGFloat = 1
+    var place: DeadlinePlace = .board
 
     private var note: WorkNote? {
         block.source.flatMap { WorkNoteStore.shared.note(for: $0) }
@@ -77,6 +78,7 @@ struct WorkNoteCardContent: View {
             }
             Spacer(minLength: 0)
             LinkChips(links: chipLinks(note), scale: scale)
+            DeadlineFooter(model: model, block: block, scale: scale, place: place)
         }
         .padding(10 * scale)
         .opacity(note?.status.isClosed == true ? 0.5 : 1)

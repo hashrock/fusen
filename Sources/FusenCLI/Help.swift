@@ -109,7 +109,8 @@ fusen add --card "$(work-notes path fix-login)" [--in <グループ>]
 
 カードには task.json の title・status・body・todos・next・記録・links が出て、task.json が書き換わる
 たびに追従する。エージェントが中身を変えるのは work-notes の CLI（`work-notes next/todo/check/body/link/status`）。
-アプリでは本人がカードをダブルクリックして件名・本文・やることを直したり、やることを済みにしたりできる（task.json に書く）。`show` ではカードが `- card: <フォルダ> "件名"` と、その下の `> status · todos · next`
+アプリでは本人がカードをダブルクリックして件名・本文・やることを直したり、やることを済みにしたりできる（task.json に書く）。
+カードへの `set --due / --start / --started / --project` も task.json（due・start・project、着手は status の planned → active）に書く。`show` ではカードが `- card: <フォルダ> "件名"` と、その下の `> status · todos · next`
 の行で出る。アウトラインでも `- card: <フォルダ>` と書けば置ける（矢印は `→` を子に書く）。
 
 1 枚のカードを 2 枚に分けるときは `split`。選んだやること（1 から数えた番号）だけを持つ work-notes の件と

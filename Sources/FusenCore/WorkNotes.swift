@@ -4,11 +4,13 @@ import Foundation
 /// 書くのは work-notes CLI。こちらは読むだけで、知らない項目は無視する。
 public struct WorkNote: Equatable, Sendable {
     public enum Status: Equatable, Sendable {
-        case active, done, dropped
+        /// planned は未着手（期限の「着手する」で active にする）
+        case planned, active, done, dropped
         case other(String)
 
         init(_ raw: String) {
             switch raw {
+            case "planned": self = .planned
             case "active": self = .active
             case "done": self = .done
             case "dropped": self = .dropped
@@ -18,6 +20,7 @@ public struct WorkNote: Equatable, Sendable {
 
         public var label: String {
             switch self {
+            case .planned: return "planned"
             case .active: return "active"
             case .done: return "done"
             case .dropped: return "dropped"
@@ -60,9 +63,15 @@ public struct WorkNote: Equatable, Sendable {
     public var todos: [Todo]
     /// 関連先: PR・Issue・URL・herdr:名前（省略可）
     public var links: [String]
+    /// 期限（"yyyy-MM-dd"、省略可）
+    public var start: String?
+    public var due: String?
+    /// 作業するリポジトリのフォルダ（省略可）
+    public var project: String?
 
     public init(title: String = "", status: Status = .active, next: String = "", records: [Record] = [],
-                body: String = "", todos: [Todo] = [], links: [String] = []) {
+                body: String = "", todos: [Todo] = [], links: [String] = [],
+                start: String? = nil, due: String? = nil, project: String? = nil) {
         self.title = title
         self.status = status
         self.next = next
@@ -70,6 +79,9 @@ public struct WorkNote: Equatable, Sendable {
         self.body = body
         self.todos = todos
         self.links = links
+        self.start = start
+        self.due = due
+        self.project = project
     }
 
     /// 型が違う項目や欠けた項目は空として読む。JSON のオブジェクトでなければ throw する。
@@ -92,7 +104,10 @@ public struct WorkNote: Equatable, Sendable {
             records: records,
             body: json["body"] as? String ?? "",
             todos: todos,
-            links: (json["links"] as? [Any] ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty }
+            links: (json["links"] as? [Any] ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty },
+            start: json["start"] as? String,
+            due: json["due"] as? String,
+            project: (json["project"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         )
     }
 
@@ -159,6 +174,7 @@ public enum WorkNotes {
         if !note.next.isEmpty { h += 18 }
         if !note.records.isEmpty { h += 20 }
         h += 24 + 10               // リンクのチップ + 下の余白
+        if note.due != nil { h += Board.deadlineRowHeight }
         return h.rounded()
     }
 

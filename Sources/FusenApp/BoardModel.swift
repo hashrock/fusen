@@ -472,7 +472,12 @@ final class BoardModel: Identifiable {
 
     /// カードの task.json（読めていなければ nil）
     func cardNote(_ id: String) -> WorkNote? {
-        board.block(id)?.source.flatMap { WorkNoteStore.shared.note(for: $0) }
+        cardSource(id).flatMap { WorkNoteStore.shared.note(for: $0) }
+    }
+
+    /// カードなら task.json のあるフォルダ
+    private func cardSource(_ id: String) -> String? {
+        board.block(id).flatMap { $0.isCard ? $0.source : nil }
     }
 
     /// 編集した Markdown（1 行目が件名、`- [ ] 文` がやること）を task.json に書く
@@ -534,7 +539,7 @@ final class BoardModel: Identifiable {
 
     /// タスクを足す = 編集を始めて、末尾に新しい `- [ ] ` の行を置く
     func addTask(to blockID: String) {
-        guard board.block(blockID)?.kind == .note else { return }
+        guard board.block(blockID)?.isGroup == false else { return }
         beginEditing(blockID, at: .newTask)
     }
 
@@ -613,22 +618,45 @@ final class BoardModel: Identifiable {
         attempt { _ = try $0.createWorkNote(for: blockID) }
     }
 
+    /// 期限の状態。カードは task.json から
+    func deadline(of blockID: String, today: Date = Date()) -> DeadlineStatus? {
+        guard let b = board.block(blockID) else { return nil }
+        return b.isCard ? cardNote(blockID)?.deadline(today: today) : b.deadline(today: today)
+    }
+
+    /// 書いてある着手予定日と期限（"yyyy-MM-dd"）
+    func deadlineDates(of blockID: String) -> (start: String?, due: String?) {
+        guard let b = board.block(blockID) else { return (nil, nil) }
+        if b.isCard { return (cardNote(blockID)?.start, cardNote(blockID)?.due) }
+        return (b.start, b.due)
+    }
+
     func setDeadline(due: Date?, start: Date?, of blockID: String) {
-        mutate { $0.setDeadline(due: due.map(Deadline.string), start: start.map(Deadline.string), of: blockID) }
+        let due = due.map(Deadline.string), start = start.map(Deadline.string)
+        if let src = cardSource(blockID) {
+            writeCard(src) { try WorkNotes.setDeadline(folder: src, due: due, start: start) }
+        } else {
+            mutate { $0.setDeadline(due: due, start: start, of: blockID) }
+        }
     }
 
     func markStarted(_ blockID: String) {
         setStarted(Date(), of: blockID)
     }
 
+    /// 着手を記録する（nil で取り消す）。カードは status を active / planned にする
     func setStarted(_ date: Date?, of blockID: String) {
-        mutate { $0.setStarted(date.map(Deadline.string), of: blockID) }
+        if cardSource(blockID) != nil {
+            setCardStatus(date == nil ? "planned" : "active", of: blockID)
+        } else {
+            mutate { $0.setStarted(date.map(Deadline.string), of: blockID) }
+        }
     }
 
     /// 期限のカレンダーを開く。期限がまだなければ、今日から 1 週間で付けてから開く
     func editDeadline(_ blockID: String, place: DeadlinePlace) {
-        guard let b = board.block(blockID), b.kind == .note else { return }
-        if b.due == nil {
+        guard board.block(blockID)?.isGroup == false else { return }
+        if deadlineDates(of: blockID).due == nil {
             let today = Date()
             setDeadline(due: Calendar.current.date(byAdding: .day, value: 7, to: today), start: today, of: blockID)
         }
@@ -637,7 +665,11 @@ final class BoardModel: Identifiable {
     }
 
     func setProject(_ path: String?, of blockID: String) {
-        mutate { $0.setProject(path, of: blockID) }
+        if let src = cardSource(blockID) {
+            writeCard(src) { try WorkNotes.setProject(folder: src, path: path) }
+        } else {
+            mutate { $0.setProject(path, of: blockID) }
+        }
     }
 
     func createSpace(for blockID: String) {
