@@ -10,11 +10,11 @@ struct BlockView: View {
     let onLinkDrag: (Side, CGPoint) -> Void
     let onLinkEnd: (Side, CGPoint) -> Void
 
-    @State private var moveStarts: [String: CGPoint]?
-    @State private var sizeStart: CGSize?
-    @State private var draft = ""
+    @ViewState private var moveStarts: [String: CGPoint]?
+    @ViewState private var sizeStart: CGSize?
+    @ViewState private var draft = ""
     @FocusState private var textFocused: Bool
-    @State private var hovering = false
+    @ViewState private var hovering = false
 
     private var isSelected: Bool { model.selection.contains(block.id) }
     private var isEditing: Bool { model.editingID == block.id }

@@ -9,7 +9,7 @@ import SwiftUI
 /// - 矢印をクリック: 選択（Delete で削除）/ ダブルクリック: ラベルを編集 / 右クリック: メニュー
 struct BoardCanvas: View {
     @Bindable var model: BoardModel
-    @State private var linkDrag: LinkDrag?
+    @ViewState private var linkDrag: LinkDrag?
     @FocusState private var focused: Bool
 
     struct LinkDrag: Equatable {

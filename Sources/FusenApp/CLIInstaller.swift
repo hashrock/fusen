@@ -188,7 +188,7 @@ struct CanvasSettingsView: View {
 }
 
 struct CLIInstallView: View {
-    @State private var installer = CLIInstaller()
+    @ViewState private var installer = CLIInstaller()
 
     var body: some View {
         Form {
@@ -270,7 +270,7 @@ struct CLIInstallView: View {
 
 struct CopyableCommand: View {
     let text: String
-    @State private var copied = false
+    @ViewState private var copied = false
 
     var body: some View {
         HStack {

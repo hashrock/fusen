@@ -101,3 +101,7 @@ enum LinkActions {
         return (url.path as NSString).abbreviatingWithTildeInPath
     }
 }
+
+/// macOS 27 SDK の `@State` は Xcode にしか入っていないマクロに解決され、Command Line Tools ではビルドできない。
+/// 同じ実体のプロパティラッパーを別名で使う。
+typealias ViewState<Value> = SwiftUI.State<Value>

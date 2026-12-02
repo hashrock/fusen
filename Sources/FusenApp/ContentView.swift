@@ -4,7 +4,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var workspace: Workspace
-    @State private var dropTargeted = false
+    @ViewState private var dropTargeted = false
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -86,7 +86,7 @@ struct ContentView: View {
 /// 1つのドキュメントのキャンバスと、ドキュメントごとのダイアログ
 struct DocumentView: View {
     @Bindable var model: BoardModel
-    @State private var linkInput = ""
+    @ViewState private var linkInput = ""
 
     var body: some View {
         BoardCanvas(model: model)
@@ -164,7 +164,7 @@ struct TabItem: View {
     let workspace: Workspace
     let model: BoardModel
     let isCurrent: Bool
-    @State private var hovering = false
+    @ViewState private var hovering = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -218,7 +218,7 @@ struct TabItem: View {
 }
 
 struct RenameSheet: View {
-    @State var name: String
+    @ViewState var name: String
     let onCommit: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
