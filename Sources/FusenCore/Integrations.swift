@@ -118,10 +118,20 @@ extension Board {
         guard let i = index(of: blockID) else { return }
         blocks[i].links.removeAll { $0.kind == .project }
         if let path, !path.isEmpty {
-            let p = (URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path as NSString)
-                .abbreviatingWithTildeInPath
-            blocks[i].links.insert(BlockLink(kind: .project, target: p), at: 0)
+            blocks[i].links.insert(BlockLink(kind: .project, target: Self.projectPath(path)), at: 0)
         }
+    }
+
+    /// プロジェクトのフォルダを ~ で短くした形にする
+    static func projectPath(_ path: String) -> String {
+        (URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path as NSString)
+            .abbreviatingWithTildeInPath
+    }
+
+    /// 紐付けたプロジェクトのフォルダ。カードは task.json の project
+    public func project(of blockID: String) -> String? {
+        guard let b = block(blockID) else { return nil }
+        return b.isCard ? b.source.flatMap(WorkNotes.readNote)?.project : b.project
     }
 
     /// ノートから work-notes の件を作ってフォルダをリンクする。件名は 1 行目、残りは本文
@@ -139,7 +149,7 @@ extension Board {
     /// 紐付けたプロジェクトのフォルダで herdr の space を作り、そのターミナルをリンクする
     public mutating func createSpace(for blockID: String) throws -> String {
         guard let b = block(blockID) else { throw ToolError("ブロックがありません") }
-        guard let project = b.project else {
+        guard let project = project(of: blockID) else {
             throw ToolError("先にプロジェクトのフォルダを紐付けてください（fusen set <ref> --project <フォルダ>）")
         }
         let name = b.titleLine.isEmpty ? (project as NSString).lastPathComponent : String(b.titleLine.prefix(40))

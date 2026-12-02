@@ -107,19 +107,41 @@ public struct DeadlineStatus: Equatable, Sendable {
     }
 }
 
-extension Block {
+extension DeadlineStatus {
     /// 期限があれば今日時点の状態。開始日がなければ期限の日を開始日とみなす
-    public func deadline(today: Date = Date()) -> DeadlineStatus? {
-        guard let dueString = due, let dueDate = Deadline.date(dueString) else { return nil }
+    static func make(start: String?, due: String?, started: Bool, finished: Bool, today: Date) -> DeadlineStatus? {
+        guard let dueDate = due.flatMap(Deadline.date) else { return nil }
         let startDate = start.flatMap(Deadline.date).map { min($0, dueDate) } ?? dueDate
         let total = Deadline.days(from: startDate, to: dueDate)
         let elapsed = Deadline.days(from: startDate, to: today)
         let left = Deadline.days(from: today, to: dueDate)
         let progress = total > 0 ? Double(elapsed) / Double(total) : (left <= 0 ? 1 : 0)
         return DeadlineStatus(start: startDate, due: dueDate, progress: min(1, max(0, progress)),
-                              daysLeft: left, finished: !tasks.isEmpty && tasks.allSatisfy(\.done),
-                              started: started != nil || tasks.contains(where: \.done),
+                              daysLeft: left, finished: finished, started: started,
                               daysToStart: Deadline.days(from: today, to: startDate))
+    }
+}
+
+extension Deadline {
+    /// 期限を付けるときの着手予定日: 省いたら今日、期限より後なら期限の日。期限を外すなら nil
+    static func start(_ start: String?, due: String?, today: Date) -> String? {
+        guard let due else { return nil }
+        return min(start ?? string(today), due)
+    }
+}
+
+extension Block {
+    public func deadline(today: Date = Date()) -> DeadlineStatus? {
+        .make(start: start, due: due, started: started != nil || tasks.contains(where: \.done),
+              finished: !tasks.isEmpty && tasks.allSatisfy(\.done), today: today)
+    }
+}
+
+extension WorkNote {
+    /// 着手は status（planned 以外）か、やることを 1 つ済みにしたこと。終わった件か、やることを全部済みにしたら完了
+    public func deadline(today: Date = Date()) -> DeadlineStatus? {
+        .make(start: start, due: due, started: status != .planned || todos.contains(where: \.done),
+              finished: status.isClosed || (!todos.isEmpty && todos.allSatisfy(\.done)), today: today)
     }
 }
 
@@ -139,8 +161,7 @@ extension Board {
     @discardableResult
     public mutating func setDeadline(due: String?, start: String?, of blockID: String, today: Date = Date()) -> Bool {
         guard let i = index(of: blockID), blocks[i].kind == .note else { return false }
-        var newStart = due == nil ? nil : (start ?? Deadline.string(today))
-        if let s = newStart, let d = due, s > d { newStart = d }
+        let newStart = Deadline.start(start, due: due, today: today)
         guard blocks[i].due != due || blocks[i].start != newStart else { return false }
         let had = blocks[i].due != nil
         blocks[i].due = due

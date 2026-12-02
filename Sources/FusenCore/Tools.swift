@@ -206,20 +206,29 @@ public enum Tools {
                         if let link {
                             b.addLink(BlockLink(kind: .detect(link), target: BlockLink.Kind.normalize(link)), to: id)
                         }
+                        // カードの期限・着手・プロジェクトは task.json に書く
+                        let card = b.blocks[i].isCard ? b.blocks[i].source : nil
                         if let project {
                             if project == "true" { throw ToolError("--project にはフォルダを渡してください（外すときは --project false）") }
                             // "" や false で外す
-                            b.setProject(project == "false" ? nil : project, of: id)
+                            let path = project == "false" || project.isEmpty ? nil : project
+                            if let card { try WorkNotes.setProject(folder: card, path: path) } else { b.setProject(path, of: id) }
                         }
                         if dueArg != nil || startArg != nil {
-                            guard let blk = b.block(id), blk.kind == .note else { throw ToolError("\(ref) はノートではないので期限を付けられません") }
-                            let due = dueArg ?? blk.due
+                            guard let blk = b.block(id), !blk.isGroup else { throw ToolError("\(ref) はグループなので期限を付けられません") }
+                            let note = try card.map { try WorkNote.parse(Data(contentsOf: WorkNotes.taskFile(forFolder: $0))) }
+                            let due = dueArg ?? (note.map { $0.due } ?? blk.due)
                             if due == nil, startArg != nil { throw ToolError("\(ref) には期限がありません。--due も指定してください") }
-                            b.setDeadline(due: due, start: startArg ?? blk.start, of: id)
+                            let start = startArg ?? (note.map { $0.start } ?? blk.start)
+                            if let card { try WorkNotes.setDeadline(folder: card, due: due, start: start) } else { b.setDeadline(due: due, start: start, of: id) }
                         }
                         if let startedArg {
-                            guard b.block(id)?.due != nil else { throw ToolError("\(ref) には期限がありません（着手は期限のあるノートに付ける）") }
-                            b.setStarted(startedArg, of: id)
+                            if let card {
+                                try WorkNotes.setStatus(folder: card, status: startedArg == nil ? "planned" : "active")
+                            } else {
+                                guard b.block(id)?.due != nil else { throw ToolError("\(ref) には期限がありません（着手は期限のあるノートに付ける）") }
+                                b.setStarted(startedArg, of: id)
+                            }
                         }
                         if let target {
                             if b.parentGroup(of: id)?.id != target {

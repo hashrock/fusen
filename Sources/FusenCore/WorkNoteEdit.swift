@@ -58,9 +58,22 @@ extension WorkNotes {
         }
     }
 
-    /// status を変える（active / done / dropped）
+    /// status を変える（planned / active / done / dropped）
     public static func setStatus(folder: String, status: String) throws {
         try edit(folder: folder) { $0["status"] = status }
+    }
+
+    /// 期限を書く（due が nil なら外す）。着手予定日は Board.setDeadline と同じ決め方
+    public static func setDeadline(folder: String, due: String?, start: String?, today: Date = Date()) throws {
+        try edit(folder: folder) { json in
+            json["due"] = due
+            json["start"] = Deadline.start(start, due: due, today: today)
+        }
+    }
+
+    /// プロジェクトのフォルダを書く（nil なら外す）
+    public static func setProject(folder: String, path: String?) throws {
+        try edit(folder: folder) { $0["project"] = path.map(Board.projectPath) }
     }
 
     /// やることの一部を新しい件に移す。新しい件のフォルダを ~ 付きで返す。

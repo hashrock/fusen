@@ -216,6 +216,7 @@ struct WorkNoteStatusBadge: View {
 
     private var color: Color {
         switch status {
+        case .planned: return Color(red: 0.15, green: 0.38, blue: 0.75)
         case .active: return Color(red: 0.10, green: 0.50, blue: 0.22)
         case .done: return Color(red: 0.51, green: 0.31, blue: 0.87)
         case .dropped, .other: return Color(red: 0.43, green: 0.47, blue: 0.51)

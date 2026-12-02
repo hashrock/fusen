@@ -18,8 +18,10 @@ enum ContextMenus {
             let note = model.cardNote(id)
             if let note {
                 menu.add("編集") { model.beginEditing(id) }
+                menu.add("タスクを追加") { model.addTask(to: id) }
+                addDeadlineItems(menu, id: id, model: model)
                 menu.submenu("status") { sub in
-                    for s in ["active", "done", "dropped"] {
+                    for s in ["planned", "active", "done", "dropped"] {
                         sub.add(s, checked: note.status.label == s) { model.setCardStatus(s, of: id) }
                     }
                 }
@@ -35,13 +37,7 @@ enum ContextMenus {
         } else {
             menu.add("編集") { model.beginEditing(id) }
             menu.add("タスクを追加") { model.addTask(to: id) }
-            menu.add(block.due == nil ? "期限を設定…" : "期限を変更…") { model.editDeadline(id, place: .board) }
-            if let s = block.deadline(), !s.started, !s.finished {
-                menu.add("着手する") { model.markStarted(id) }
-            }
-            if block.due != nil {
-                menu.add("期限を外す") { model.setDeadline(due: nil, start: nil, of: id) }
-            }
+            addDeadlineItems(menu, id: id, model: model)
             menu.add(block.pinned ? "デスクトップから外す" : "デスクトップにピン留め") { model.togglePin(id) }
         }
         if block.pinned {
@@ -64,10 +60,10 @@ enum ContextMenus {
             sub.add("herdr ターミナル…") { model.linkPrompt = .init(blockID: id, kind: .herdr) }
             sub.add("URL…") { model.linkPrompt = .init(blockID: id, kind: .url) }
         }
-        if !block.isGroup && !block.isCard {
+        if !block.isGroup {
             menu.addItem(.separator())
-            menu.add("work-note を作成") { model.createWorkNote(for: id) }
-            if let project = block.project {
+            if !block.isCard { menu.add("work-note を作成") { model.createWorkNote(for: id) } }
+            if let project = model.board.project(of: id) {
                 menu.add("herdr の space を作成（\((project as NSString).lastPathComponent)）") { model.createSpace(for: id) }
                 menu.add("プロジェクトのフォルダを変更…") {
                     if let path = LinkActions.pickProject() { model.setProject(path, of: id) }
@@ -154,6 +150,17 @@ enum ContextMenus {
         menu.add("自動レイアウト") { model.autoLayout(nil) }
         menu.add("100% に戻す") { model.resetZoom() }
         return menu
+    }
+
+    private static func addDeadlineItems(_ menu: NSMenu, id: String, model: BoardModel) {
+        let s = model.deadline(of: id)
+        menu.add(s == nil ? "期限を設定…" : "期限を変更…") { model.editDeadline(id, place: .board) }
+        if let s, !s.started, !s.finished {
+            menu.add("着手する") { model.markStarted(id) }
+        }
+        if s != nil {
+            menu.add("期限を外す") { model.setDeadline(due: nil, start: nil, of: id) }
+        }
     }
 
     private static func edgeTitle(_ e: FusenCore.Edge, from id: String, board: Board) -> String {

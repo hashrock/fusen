@@ -444,6 +444,39 @@ import Testing
     #expect(WorkNotes.readNote(folder: dir.path)?.status == .done)
 }
 
+@Test func workNoteCardSchedule() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("wn-sched-\(UUID().uuidString)")
+    let dir = root.appendingPathComponent("2026-11-28-fix")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try Data(#"{"title":"直す","status":"planned","todos":[{"text":"a"}]}"#.utf8).write(to: dir.appendingPathComponent("task.json"))
+    let store = BoardStore(root: root.appendingPathComponent("home"))
+    let card = try store.update("default") { b -> String in
+        let c = Block.card(source: dir.path)
+        b.blocks.append(c)
+        return c.id
+    }
+
+    // CLI の set は、カードの期限・着手・プロジェクトを盤面ではなく task.json に書く
+    func set(_ args: [String: Any]) throws {
+        _ = try Tools.call("set", Args(raw: ["board": "default", "refs": card].merging(args) { $1 }), store: store)
+    }
+    try set(["due": "2026-12-20", "start": "2026-12-01", "project": "/tmp/repo"])
+    #expect(try store.load("default").block(card)?.due == nil)
+    var note = try #require(WorkNotes.readNote(folder: dir.path))
+    #expect(note.due == "2026-12-20" && note.start == "2026-12-01" && note.project == "/tmp/repo")
+
+    // planned のうちは未着手。着手すると active、取り消すと planned
+    let today = try #require(Deadline.date("2026-12-03"))
+    #expect(note.deadline(today: today)?.phase == .notStarted(late: 2))
+    try set(["started": "true"])
+    note = try #require(WorkNotes.readNote(folder: dir.path))
+    #expect(note.status == .active && note.deadline(today: today)?.phase == .running)
+    try set(["started": "false", "due": "false"])
+    note = try #require(WorkNotes.readNote(folder: dir.path))
+    #expect(note.status == .planned && note.due == nil && note.start == nil)
+}
+
 @Test func workNoteCardSplit() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("wn-split-\(UUID().uuidString)")
     let dir = root.appendingPathComponent("2026-11-28-fix")

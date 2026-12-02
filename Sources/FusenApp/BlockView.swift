@@ -186,11 +186,9 @@ struct BlockView: View {
             draft = block.text
             return
         }
-        if block.isCard {
-            draft = WorkNoteMarkdown.compose(model.cardNote(block.id) ?? WorkNote(title: block.text))
-            return
-        }
-        var md = NoteMarkdown.compose(text: block.text, tasks: block.tasks)
+        var md = block.isCard
+            ? WorkNoteMarkdown.compose(model.cardNote(block.id) ?? WorkNote(title: block.text))
+            : NoteMarkdown.compose(text: block.text, tasks: block.tasks)
         if model.editCursor == .newTask { md += (md.isEmpty ? "" : "\n") + "- [ ] " }
         draft = md
     }
